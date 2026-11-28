@@ -1,6 +1,7 @@
 """Screen-only first step of the best-guess navigation lens."""
 
-from compute.module.best_guess_navigator import AdaptiveNavigator
+from compute.module.destination_selector import AdaptiveDestinationSelector
+from compute.module.navigation import Navigator
 from interface.contracts import Lens, LensManifest, LensOutput, TactileFrame
 
 
@@ -14,13 +15,13 @@ class BestGuessNavigatorLens(Lens):
     )
 
     def __init__(self):
-        self._previous_target = None
-        self._adaptive = AdaptiveNavigator()
+        self._selector = AdaptiveDestinationSelector()
+        self._navigator = Navigator()
 
     def start(self, context):
         self.context = context
-        self._previous_target = None
-        self._adaptive.reset()
+        self._selector.reset()
+        self._navigator.reset()
 
     def update(self, snapshot, input_state):
         if snapshot is None:
@@ -32,45 +33,56 @@ class BestGuessNavigatorLens(Lens):
                 view_mode="best_guess_navigator",
             )
 
-        selection, profile = self._adaptive.update(
+        selection, profile = self._selector.update(
             snapshot.obstacle_map,
             pose=snapshot.pose,
-            previous_target=self._previous_target,
             timestamp_s=snapshot.timestamp_s,
         )
-        if selection.clear_ahead:
-            self._previous_target = None
+        navigation = self._navigator.update(
+            snapshot.pose,
+            snapshot.obstacle_map,
+            selection=selection,
+            profile=profile,
+        )
+        if navigation.clear_ahead:
             header = "All clear: keep walking"
             lines = (
                 "No known obstacle is in the forward view.",
                 "Keep walking straight.",
             )
-        elif selection.target is None:
-            self._previous_target = None
+        elif (navigation.destination is not None and navigation.path is not None
+              and not navigation.path.valid):
+            header = "Best guess: no path"
+            lines = (
+                navigation.reason.capitalize() + ".",
+                "The selected destination is retained while the path finder "
+                "looks for a usable route.",
+            )
+        elif navigation.destination is None:
             header = "Best guess: no destination"
             lines = (
-                selection.reason.capitalize() + ".",
+                navigation.reason.capitalize() + ".",
                 "The selector uses known free floor only.",
             )
         else:
-            target = selection.target
-            self._previous_target = (target.x_m, target.z_m)
+            destination = navigation.destination
             side = (
-                "left" if target.bearing_deg < -1 else
-                "right" if target.bearing_deg > 1 else "ahead"
+                "left" if navigation.bearing_deg < -1 else
+                "right" if navigation.bearing_deg > 1 else "ahead"
             )
             header = (
-                f"Best guess: {abs(target.bearing_deg):.0f}° {side}, "
-                f"{target.distance_m:.1f} m"
+                f"Best guess: {abs(navigation.bearing_deg):.0f}° {side}, "
+                f"{navigation.distance_m:.1f} m"
             )
             lines = (
-                f"Target: {target.x_m:.2f} m X, {target.z_m:.2f} m Z.",
-                f"Direction: {target.bearing_deg:+.1f}°; forward distance "
-                f"{target.forward_m:.2f} m.",
-                f"Known-floor clearance: {target.clearance_m:.2f} m; "
-                f"{selection.candidate_count} reachable candidates.",
+                f"Destination: {destination.x_m:.2f} m X, "
+                f"{destination.z_m:.2f} m Z.",
+                f"Direction: {navigation.bearing_deg:+.1f}°; forward distance "
+                f"{navigation.forward_m:.2f} m.",
+                f"Known-floor clearance: {destination.clearance_m:.2f} m; "
+                f"{navigation.candidate_count} reachable candidates.",
                 f"Automatic profile: {profile}.",
-                "Destination selection only; path and grip output are not implemented.",
+                "Path and grip output are not implemented.",
             )
 
         return LensOutput(
@@ -79,10 +91,10 @@ class BestGuessNavigatorLens(Lens):
             info_title=self.manifest.name,
             info_lines=lines,
             view_mode="best_guess_navigator",
-            view_payload=selection,
+            view_payload=navigation,
         )
 
     def destroy(self):
         self.context = None
-        self._previous_target = None
-        self._adaptive.reset()
+        self._selector.reset()
+        self._navigator.reset()

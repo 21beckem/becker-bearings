@@ -1,4 +1,4 @@
-"""Select a stable, forward-biased destination from the obstacle map.
+"""Select a stable destination or report that the way ahead is clear.
 
 This module deliberately stops at destination selection.  It does not build a
 path or decide how a destination should be encoded on the tactile grip.
@@ -16,7 +16,7 @@ from .obstacle_map import ObstacleMap
 
 
 @dataclass(frozen=True)
-class NavigatorProfile:
+class DestinationProfile:
     """Acceptance settings for one kind of environment."""
 
     min_distance_m: float
@@ -24,59 +24,51 @@ class NavigatorProfile:
     preferred_clearance_m: float
     open_space_radius_m: float
     min_open_fraction: float
-    allow_unknown_path: bool
 
 
 # Keep the original behavior available by name.  Apartment navigation is more
 # useful with a nearby, narrower known floor patch; UNKNOWN cells on the way to
 # that patch are acceptable, but known hazards are never treated as clear.
 DESTINATION_PROFILES = {
-    "open_space": NavigatorProfile(
+    "open_space": DestinationProfile(
         min_distance_m=0.8,
         min_clearance_m=0.25,
         preferred_clearance_m=0.65,
         open_space_radius_m=0.45,
         min_open_fraction=0.0,
-        allow_unknown_path=False,
     ),
-    "apartment": NavigatorProfile(
+    "apartment": DestinationProfile(
         min_distance_m=0.45,
         min_clearance_m=0.05,
         preferred_clearance_m=0.30,
         open_space_radius_m=0.20,
         min_open_fraction=0.20,
-        allow_unknown_path=True,
     ),
 }
 
 
 @dataclass(frozen=True)
-class NavigationTarget:
-    """A point in the persistent world/map coordinate frame."""
+class Destination:
+    """A destination point in the persistent world/map coordinate frame."""
 
     x_m: float
     z_m: float
-    distance_m: float
-    bearing_deg: float
-    forward_m: float
-    lateral_m: float
-    score: float
-    clearance_m: float
-    open_fraction: float
+    clearance_m: float = 0.0
+    open_fraction: float = 0.0
 
 
 @dataclass(frozen=True)
-class NavigationSelection:
-    """The best currently known destination and why selection stopped."""
+class DestinationSelection:
+    """The selected destination and why selection stopped."""
 
-    target: NavigationTarget | None
+    destination: Destination | None
     candidate_count: int
     tracking_ok: bool
     reason: str
     clear_ahead: bool = False
 
 
-class AdaptiveNavigator:
+class AdaptiveDestinationSelector:
     """Choose between strict and apartment acceptance as map evidence changes.
 
     The selector is intentionally conservative about changing modes.  It
@@ -105,26 +97,26 @@ class AdaptiveNavigator:
         self._active_profile = "apartment"
         self._strict_history = deque(maxlen=self.history_size)
         self._last_profile_update_s = -float("inf")
+        self._previous_destination = None
 
-    def update(self, obstacle_map, pose=None, timestamp_s=None,
-               previous_target=None):
+    def update(self, obstacle_map, pose=None, timestamp_s=None):
         now_s = monotonic() if timestamp_s is None else float(timestamp_s)
         if (not self._strict_history or
                 now_s - self._last_profile_update_s >= self.profile_interval_s):
-            strict = select_best_guess_destination(
+            strict = select_destination(
                 obstacle_map,
                 pose=pose,
                 profile="open_space",
-                previous_target=previous_target,
+                previous_destination=self._previous_destination,
             )
-            apartment = select_best_guess_destination(
+            apartment = select_destination(
                 obstacle_map,
                 pose=pose,
                 profile="apartment",
-                previous_target=previous_target,
+                previous_destination=self._previous_destination,
             )
             self._strict_history.append(
-                strict.target is not None or strict.clear_ahead
+                strict.destination is not None or strict.clear_ahead
             )
             self._last_profile_update_s = now_s
             self._update_profile()
@@ -133,19 +125,19 @@ class AdaptiveNavigator:
             # history window to fill with misses. Promotion back to strict
             # mode remains hysteretic.
             if (self._active_profile == "open_space" and
-                    strict.target is None and apartment.target is not None):
+                    strict.destination is None and apartment.destination is not None):
                 self._active_profile = "apartment"
-            return (
-                strict if self._active_profile == "open_space" else apartment,
-                self._active_profile,
+            selection = (
+                strict if self._active_profile == "open_space" else apartment
             )
-
-        selection = select_best_guess_destination(
-            obstacle_map,
-            pose=pose,
-            profile=self._active_profile,
-            previous_target=previous_target,
-        )
+        else:
+            selection = select_destination(
+                obstacle_map,
+                pose=pose,
+                profile=self._active_profile,
+                previous_destination=self._previous_destination,
+            )
+        self._previous_destination = selection.destination
         return selection, self._active_profile
 
     def _update_profile(self):
@@ -158,7 +150,7 @@ class AdaptiveNavigator:
             self._active_profile = "apartment"
 
 
-def select_best_guess_destination(
+def select_destination(
     obstacle_map,
     pose=None,
     *,
@@ -169,8 +161,7 @@ def select_best_guess_destination(
     preferred_clearance_m=None,
     open_space_radius_m=None,
     min_open_fraction=None,
-    allow_unknown_path=None,
-    previous_target=None,
+    previous_destination=None,
 ):
     """Choose a known-free point that is likely to be useful to walk toward.
 
@@ -182,15 +173,12 @@ def select_best_guess_destination(
       floor cell;
     * clearance and local free-space area, so a tight corner is less attractive
       than an open room;
-    * a small bonus for the previous target, which gives the choice hysteresis
+    * a small bonus for the previous destination, which gives the choice hysteresis
       against individual map updates.
 
-    By default, a direct line to the chosen cell must contain known free floor
-    after the camera's blind zone.  A more permissive profile may allow plain
-    UNKNOWN cells along that line while still rejecting known obstacles,
-    remembered obstacles, and danger cells.  This is only a conservative
-    destination check; a real path planner can be added later without changing
-    this API.
+    Path feasibility is deliberately not checked here.  The navigator passes
+    the selected destination to a path finder, which may be replaced without
+    changing destination selection.
     """
     try:
         profile_defaults = DESTINATION_PROFILES[profile]
@@ -216,11 +204,6 @@ def select_best_guess_destination(
         profile_defaults.min_open_fraction
         if min_open_fraction is None else float(min_open_fraction)
     )
-    allow_unknown_path = (
-        profile_defaults.allow_unknown_path
-        if allow_unknown_path is None else bool(allow_unknown_path)
-    )
-
     pose = pose if pose is not None else getattr(obstacle_map, "pose", None)
     tracking_ok = bool(
         pose is not None
@@ -228,11 +211,11 @@ def select_best_guess_destination(
         and getattr(obstacle_map, "tracking_ok", False)
     )
     if not tracking_ok:
-        return NavigationSelection(None, 0, False, "tracking unavailable")
+        return DestinationSelection(None, 0, False, "tracking unavailable")
 
     states = np.asarray(obstacle_map.state_grid())
     if states.ndim != 2 or not states.size:
-        return NavigationSelection(None, 0, True, "map is empty")
+        return DestinationSelection(None, 0, True, "map is empty")
 
     cell_m = float(obstacle_map.cell_m)
     if cell_m <= 0:
@@ -289,7 +272,7 @@ def select_best_guess_destination(
     if not _has_forward_blocking_cell(
         states, obstacle_map, pose, max_distance_m=max_distance_m
     ):
-        return NavigationSelection(
+        return DestinationSelection(
             None,
             int(np.count_nonzero(candidate)),
             True,
@@ -299,25 +282,7 @@ def select_best_guess_destination(
 
     candidate_indices = np.flatnonzero(candidate)
     if not len(candidate_indices):
-        return NavigationSelection(None, 0, True, "no known free destination")
-
-    # Direct line checks are intentionally done only for candidate cells.  A
-    # six-metre map at the configured resolution is small enough that this is
-    # clearer and safer than trying to infer connectivity from morphology.
-    path_ok = np.zeros(len(candidate_indices), dtype=bool)
-    for index, flat in enumerate(candidate_indices):
-        row, col = np.unravel_index(flat, states.shape)
-        path_ok[index] = _direct_path_is_free(
-            states,
-            obstacle_map,
-            pose,
-            float(x[row, col]),
-            float(z[row, col]),
-            allow_unknown_path=allow_unknown_path,
-        )
-    candidate_indices = candidate_indices[path_ok]
-    if not len(candidate_indices):
-        return NavigationSelection(None, 0, True, "known floor is not directly reachable")
+        return DestinationSelection(None, 0, True, "no known free destination")
 
     row, col = np.unravel_index(candidate_indices, states.shape)
     candidate_forward = forward[row, col]
@@ -351,7 +316,7 @@ def select_best_guess_destination(
         + 1.5 * local_open_score
     )
 
-    previous_xz = _previous_xz(previous_target)
+    previous_xz = _previous_xz(previous_destination)
     if previous_xz is not None:
         previous_distance = np.hypot(
             x[row, col] - previous_xz[0], z[row, col] - previous_xz[1]
@@ -363,60 +328,27 @@ def select_best_guess_destination(
     # to choose a map edge in a room.
     best = int(np.argmax(scores + candidate_forward * 1e-5))
     best_row, best_col = int(row[best]), int(col[best])
-    target = NavigationTarget(
+    destination = Destination(
         x_m=float(x[best_row, best_col]),
         z_m=float(z[best_row, best_col]),
-        distance_m=float(candidate_distance[best]),
-        bearing_deg=float(candidate_bearing[best]),
-        forward_m=float(candidate_forward[best]),
-        lateral_m=float(candidate_lateral[best]),
-        score=float(scores[best]),
         clearance_m=float(clearance[best]),
         open_fraction=float(local_open_score[best]),
     )
-    return NavigationSelection(
-        target, int(len(candidate_indices)), True, "selected known free space"
+    return DestinationSelection(
+        destination, int(len(candidate_indices)), True, "selected known free space"
     )
 
 
-def _previous_xz(previous_target):
-    if previous_target is None:
+def _previous_xz(previous_destination):
+    if previous_destination is None:
         return None
-    if isinstance(previous_target, NavigationTarget):
-        return previous_target.x_m, previous_target.z_m
+    if isinstance(previous_destination, Destination):
+        return previous_destination.x_m, previous_destination.z_m
     try:
-        x_m, z_m = previous_target
+        x_m, z_m = previous_destination
     except (TypeError, ValueError):
         return None
     return float(x_m), float(z_m)
-
-
-def _direct_path_is_free(
-    states, obstacle_map, pose, target_x, target_z, *, allow_unknown_path=False
-):
-    """Return whether the visible part of the direct approach is known floor."""
-    cell_m = float(obstacle_map.cell_m)
-    dx = target_x - float(pose.x_m)
-    dz = target_z - float(pose.z_m)
-    distance = math.hypot(dx, dz)
-    steps = max(1, int(math.ceil(distance / (cell_m * 0.75))))
-    near_m = float(obstacle_map.settings.get("min_range_m", 0.5))
-    for fraction in np.linspace(0.0, 1.0, steps + 1)[1:]:
-        if fraction * distance <= near_m:
-            continue
-        x_m = float(pose.x_m) + fraction * dx
-        z_m = float(pose.z_m) + fraction * dz
-        col = int(math.floor((x_m - obstacle_map.origin_x_m) / cell_m))
-        row = int(math.floor((z_m - obstacle_map.origin_z_m) / cell_m))
-        if not (0 <= row < states.shape[0] and 0 <= col < states.shape[1]):
-            return False
-        state = states[row, col]
-        if state == ObstacleMap.FREE:
-            continue
-        if allow_unknown_path and state == ObstacleMap.UNKNOWN:
-            continue
-        return False
-    return True
 
 
 def _has_forward_blocking_cell(states, obstacle_map, pose, *, max_distance_m,

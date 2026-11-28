@@ -130,7 +130,7 @@ def render_finger_rays(grid, analysis, pixels_per_cell=3):
 def render_best_guess_navigator(grid, selection, pixels_per_cell=3):
     """Render the selected destination without implying a generated path."""
     image = render_map(grid, pixels_per_cell=pixels_per_cell)
-    target = getattr(selection, "target", None)
+    destination = getattr(selection, "destination", None)
     if grid.pose is None:
         return image
 
@@ -142,7 +142,7 @@ def render_best_guess_navigator(grid, selection, pixels_per_cell=3):
         )
 
     center = point_at(grid.pose.x_m, grid.pose.z_m)
-    if target is None:
+    if destination is None:
         label = "all clear | keep walking" if getattr(
             selection, "clear_ahead", False
         ) else "no destination"
@@ -151,8 +151,20 @@ def render_best_guess_navigator(grid, selection, pixels_per_cell=3):
                     cv2.LINE_AA)
         return image
 
-    goal = point_at(target.x_m, target.z_m)
-    cv2.line(image, center, goal, (0, 220, 255), 2, cv2.LINE_AA)
+    path = getattr(selection, "path", None)
+    if path is not None and not path.valid:
+        cv2.putText(image, "no path", (8, 18),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 220, 255), 1,
+                    cv2.LINE_AA)
+        return image
+
+    points = path.points if path is not None else (
+        (grid.pose.x_m, grid.pose.z_m),
+        (destination.x_m, destination.z_m),
+    )
+    image_points = np.array([point_at(x_m, z_m) for x_m, z_m in points], np.int32)
+    goal = tuple(image_points[-1])
+    cv2.polylines(image, [image_points], False, (0, 220, 255), 2, cv2.LINE_AA)
     cv2.circle(image, goal, max(5, pixels_per_cell + 2), (0, 220, 255), 2)
     cv2.drawMarker(image, goal, (0, 255, 255), cv2.MARKER_STAR, 12, 2)
     cv2.putText(image, "best guess", (goal[0] + 6, goal[1] - 6),
