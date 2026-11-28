@@ -19,7 +19,7 @@ class LensDiscoveryTests(unittest.TestCase):
         factories = list(discover_lenses(ROOT / "lenses"))
         self.assertEqual(
             [factory.manifest.lens_id for factory in map(lambda f: f(), factories)],
-            ["animator", "finger_rays", "main_menu"],
+            ["animator", "best_guess_navigator", "finger_rays", "main_menu"],
         )
 
     def test_main_menu_uses_slider_navigation_and_selects_on_button(self):

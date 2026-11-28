@@ -127,6 +127,37 @@ def render_finger_rays(grid, analysis, pixels_per_cell=3):
     return image
 
 
+def render_best_guess_navigator(grid, selection, pixels_per_cell=3):
+    """Render the selected destination without implying a generated path."""
+    image = render_map(grid, pixels_per_cell=pixels_per_cell)
+    target = getattr(selection, "target", None)
+    if grid.pose is None:
+        return image
+
+    def point_at(x_m, z_m):
+        return (
+            int(round((x_m - grid.origin_x_m) / grid.cell_m * pixels_per_cell)),
+            int(round((grid.side - (z_m - grid.origin_z_m) / grid.cell_m)
+                      * pixels_per_cell)),
+        )
+
+    center = point_at(grid.pose.x_m, grid.pose.z_m)
+    if target is None:
+        cv2.putText(image, "no destination", (8, 18),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 220, 255), 1,
+                    cv2.LINE_AA)
+        return image
+
+    goal = point_at(target.x_m, target.z_m)
+    cv2.line(image, center, goal, (0, 220, 255), 2, cv2.LINE_AA)
+    cv2.circle(image, goal, max(5, pixels_per_cell + 2), (0, 220, 255), 2)
+    cv2.drawMarker(image, goal, (0, 255, 255), cv2.MARKER_STAR, 12, 2)
+    cv2.putText(image, "best guess", (goal[0] + 6, goal[1] - 6),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1,
+                cv2.LINE_AA)
+    return image
+
+
 class MapWindow:
     """Companion OpenCV window; does not alter DepthWindow's API."""
 
