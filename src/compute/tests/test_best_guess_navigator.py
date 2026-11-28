@@ -8,7 +8,9 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from module.best_guess_navigator import select_best_guess_destination
+from module.best_guess_navigator import (
+    AdaptiveNavigator, select_best_guess_destination,
+)
 from module.map_geometry import Pose2D
 from module.obstacle_map import ObstacleMap
 
@@ -30,6 +32,7 @@ class BestGuessNavigatorTests(unittest.TestCase):
         states = np.zeros((40, 40), np.uint8)
         # A two-cell-wide measured hallway extending forward from the pose.
         states[20:, 16:24] = ObstacleMap.FREE
+        states[30, 23] = ObstacleMap.OBSTACLE
         selected = select_best_guess_destination(self._map(states))
 
         self.assertIsNotNone(selected.target)
@@ -53,6 +56,7 @@ class BestGuessNavigatorTests(unittest.TestCase):
     def test_previous_target_gets_hysteresis_bonus(self):
         states = np.zeros((40, 40), np.uint8)
         states[20:, 16:25] = ObstacleMap.FREE
+        states[30, 23] = ObstacleMap.OBSTACLE
         first = select_best_guess_destination(self._map(states))
         self.assertIsNotNone(first.target)
 
@@ -78,7 +82,8 @@ class BestGuessNavigatorTests(unittest.TestCase):
         states[20:27, 16:24] = ObstacleMap.FREE
         # The far green patch is usable, but a narrow unknown gap separates it
         # from the camera. The original open-space profile rejects it.
-        states[29:, 16:24] = ObstacleMap.FREE
+        states[29:, 25:33] = ObstacleMap.FREE
+        states[26, 20] = ObstacleMap.OBSTACLE
         obstacle_map = self._map(states)
 
         original = select_best_guess_destination(obstacle_map, profile="open_space")
@@ -97,6 +102,54 @@ class BestGuessNavigatorTests(unittest.TestCase):
         explicit = select_best_guess_destination(obstacle_map, profile="open_space")
 
         self.assertEqual(implicit.target, explicit.target)
+
+    def test_adaptive_selector_promotes_strict_mode_in_open_space(self):
+        states = np.zeros((40, 40), np.uint8)
+        states[20:, 10:30] = ObstacleMap.FREE
+        adaptive = AdaptiveNavigator(profile_interval_s=1.0, history_size=4)
+        obstacle_map = self._map(states)
+
+        profiles = [
+            adaptive.update(obstacle_map, timestamp_s=timestamp)[1]
+            for timestamp in (0.0, 1.0, 2.0, 3.0)
+        ]
+
+        self.assertEqual(profiles[:3], ["apartment"] * 3)
+        self.assertEqual(profiles[-1], "open_space")
+
+    def test_adaptive_selector_stays_apartment_when_strict_path_is_unknown(self):
+        states = np.zeros((40, 40), np.uint8)
+        states[20:27, 16:24] = ObstacleMap.FREE
+        states[29:, 25:33] = ObstacleMap.FREE
+        states[26, 20] = ObstacleMap.OBSTACLE
+        adaptive = AdaptiveNavigator(profile_interval_s=1.0, history_size=4)
+        obstacle_map = self._map(states)
+
+        results = [
+            adaptive.update(obstacle_map, timestamp_s=timestamp)
+            for timestamp in (0.0, 1.0, 2.0, 3.0, 4.0)
+        ]
+
+        self.assertTrue(all(profile == "apartment" for _, profile in results))
+        self.assertTrue(all(result.target is not None for result, _ in results))
+
+    def test_no_forward_obstacle_returns_clear_ahead(self):
+        states = np.zeros((40, 40), np.uint8)
+        states[20:, 16:24] = ObstacleMap.FREE
+        selected = select_best_guess_destination(self._map(states), profile="apartment")
+
+        self.assertIsNone(selected.target)
+        self.assertTrue(selected.clear_ahead)
+        self.assertEqual(selected.reason, "clear ahead")
+
+    def test_tiny_green_patch_is_not_a_destination(self):
+        states = np.zeros((40, 40), np.uint8)
+        states[26, 20] = ObstacleMap.OBSTACLE
+        states[29:31, 25:27] = ObstacleMap.FREE
+        selected = select_best_guess_destination(self._map(states), profile="apartment")
+
+        self.assertIsNone(selected.target)
+        self.assertFalse(selected.clear_ahead)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,9 @@ path or decide how a destination should be encoded on the tactile grip.
 """
 
 from dataclasses import dataclass
+from collections import deque
 import math
+from time import monotonic
 
 import cv2
 import numpy as np
@@ -21,6 +23,7 @@ class NavigatorProfile:
     min_clearance_m: float
     preferred_clearance_m: float
     open_space_radius_m: float
+    min_open_fraction: float
     allow_unknown_path: bool
 
 
@@ -33,6 +36,7 @@ DESTINATION_PROFILES = {
         min_clearance_m=0.25,
         preferred_clearance_m=0.65,
         open_space_radius_m=0.45,
+        min_open_fraction=0.0,
         allow_unknown_path=False,
     ),
     "apartment": NavigatorProfile(
@@ -40,6 +44,7 @@ DESTINATION_PROFILES = {
         min_clearance_m=0.05,
         preferred_clearance_m=0.30,
         open_space_radius_m=0.20,
+        min_open_fraction=0.20,
         allow_unknown_path=True,
     ),
 }
@@ -68,6 +73,89 @@ class NavigationSelection:
     candidate_count: int
     tracking_ok: bool
     reason: str
+    clear_ahead: bool = False
+
+
+class AdaptiveNavigator:
+    """Choose between strict and apartment acceptance as map evidence changes.
+
+    The selector is intentionally conservative about changing modes.  It
+    samples both profiles every *profile_interval_s* and uses a short history
+    of whether the strict profile can find a destination.  A single missing
+    target therefore does not change the behavior being delivered to the user.
+    """
+
+    def __init__(self, profile_interval_s=1.5, history_size=4):
+        if profile_interval_s <= 0:
+            raise ValueError("profile_interval_s must be positive")
+        if history_size < 2:
+            raise ValueError("history_size must be at least 2")
+        self.profile_interval_s = float(profile_interval_s)
+        self.history_size = int(history_size)
+        self.reset()
+
+    @property
+    def profile(self):
+        return self._active_profile
+
+    def reset(self):
+        # Apartment behavior is the safer useful startup choice while the map
+        # is still small. Open-space behavior is promoted once it proves it can
+        # keep finding strict destinations.
+        self._active_profile = "apartment"
+        self._strict_history = deque(maxlen=self.history_size)
+        self._last_profile_update_s = -float("inf")
+
+    def update(self, obstacle_map, pose=None, timestamp_s=None,
+               previous_target=None):
+        now_s = monotonic() if timestamp_s is None else float(timestamp_s)
+        if (not self._strict_history or
+                now_s - self._last_profile_update_s >= self.profile_interval_s):
+            strict = select_best_guess_destination(
+                obstacle_map,
+                pose=pose,
+                profile="open_space",
+                previous_target=previous_target,
+            )
+            apartment = select_best_guess_destination(
+                obstacle_map,
+                pose=pose,
+                profile="apartment",
+                previous_target=previous_target,
+            )
+            self._strict_history.append(
+                strict.target is not None or strict.clear_ahead
+            )
+            self._last_profile_update_s = now_s
+            self._update_profile()
+            # If an open-space run suddenly becomes confined, use the
+            # apartment candidate immediately rather than waiting for the
+            # history window to fill with misses. Promotion back to strict
+            # mode remains hysteretic.
+            if (self._active_profile == "open_space" and
+                    strict.target is None and apartment.target is not None):
+                self._active_profile = "apartment"
+            return (
+                strict if self._active_profile == "open_space" else apartment,
+                self._active_profile,
+            )
+
+        selection = select_best_guess_destination(
+            obstacle_map,
+            pose=pose,
+            profile=self._active_profile,
+            previous_target=previous_target,
+        )
+        return selection, self._active_profile
+
+    def _update_profile(self):
+        if len(self._strict_history) < self.history_size:
+            return
+        strict_successes = sum(self._strict_history)
+        if self._active_profile == "apartment" and strict_successes >= 3:
+            self._active_profile = "open_space"
+        elif self._active_profile == "open_space" and strict_successes <= 1:
+            self._active_profile = "apartment"
 
 
 def select_best_guess_destination(
@@ -80,6 +168,7 @@ def select_best_guess_destination(
     min_clearance_m=None,
     preferred_clearance_m=None,
     open_space_radius_m=None,
+    min_open_fraction=None,
     allow_unknown_path=None,
     previous_target=None,
 ):
@@ -123,6 +212,10 @@ def select_best_guess_destination(
         profile_defaults.open_space_radius_m
         if open_space_radius_m is None else float(open_space_radius_m)
     )
+    min_open_fraction = (
+        profile_defaults.min_open_fraction
+        if min_open_fraction is None else float(min_open_fraction)
+    )
     allow_unknown_path = (
         profile_defaults.allow_unknown_path
         if allow_unknown_path is None else bool(allow_unknown_path)
@@ -152,6 +245,8 @@ def select_best_guess_destination(
         raise ValueError("destination range must be positive and increasing")
     if min_clearance_m <= 0 or preferred_clearance_m < min_clearance_m:
         raise ValueError("clearance values must be positive and increasing")
+    if not 0 <= min_open_fraction < 1:
+        raise ValueError("minimum open fraction must be between zero and one")
 
     rows, cols = np.indices(states.shape)
     x = float(obstacle_map.origin_x_m) + (cols + 0.5) * cell_m
@@ -181,12 +276,26 @@ def select_best_guess_destination(
     free_distance = cv2.distanceTransform(
         free.astype(np.uint8), cv2.DIST_L2, 3
     ) * cell_m
-    candidate &= free_distance >= float(min_clearance_m)
-
     open_kernel = max(1, int(round(open_space_radius_m / cell_m))) * 2 + 1
     open_fraction = cv2.boxFilter(
         free.astype(np.float32), -1, (open_kernel, open_kernel), normalize=True
     )
+    candidate &= free_distance >= float(min_clearance_m)
+    candidate &= open_fraction >= min_open_fraction
+
+    # A green patch to one side should not create a turn when the forward
+    # view has no known blocking hazard. The right answer in that situation is
+    # to keep walking straight and let the next frame reveal more space.
+    if not _has_forward_blocking_cell(
+        states, obstacle_map, pose, max_distance_m=max_distance_m
+    ):
+        return NavigationSelection(
+            None,
+            int(np.count_nonzero(candidate)),
+            True,
+            "clear ahead",
+            True,
+        )
 
     candidate_indices = np.flatnonzero(candidate)
     if not len(candidate_indices):
@@ -308,3 +417,30 @@ def _direct_path_is_free(
             continue
         return False
     return True
+
+
+def _has_forward_blocking_cell(states, obstacle_map, pose, *, max_distance_m,
+                               width_deg=46.0):
+    """Return whether a known hazard occupies the forward viewing cone."""
+    rows, cols = np.nonzero(np.isin(
+        states,
+        (ObstacleMap.OBSTACLE, ObstacleMap.DANGER, ObstacleMap.REMEMBERED),
+    ))
+    if not len(rows):
+        return False
+    cell_m = float(obstacle_map.cell_m)
+    x = float(obstacle_map.origin_x_m) + (cols + 0.5) * cell_m
+    z = float(obstacle_map.origin_z_m) + (rows + 0.5) * cell_m
+    dx = x - float(pose.x_m)
+    dz = z - float(pose.z_m)
+    cosine = math.cos(float(pose.yaw_rad))
+    sine = math.sin(float(pose.yaw_rad))
+    forward = sine * dx + cosine * dz
+    lateral = cosine * dx - sine * dz
+    bearing_deg = np.degrees(np.arctan2(lateral, forward))
+    min_range_m = float(obstacle_map.settings.get("min_range_m", 0.5))
+    return bool(np.any(
+        (forward >= min_range_m)
+        & (forward <= max_distance_m)
+        & (np.abs(bearing_deg) <= width_deg / 2.0)
+    ))

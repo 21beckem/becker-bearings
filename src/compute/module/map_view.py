@@ -143,7 +143,10 @@ def render_best_guess_navigator(grid, selection, pixels_per_cell=3):
 
     center = point_at(grid.pose.x_m, grid.pose.z_m)
     if target is None:
-        cv2.putText(image, "no destination", (8, 18),
+        label = "all clear | keep walking" if getattr(
+            selection, "clear_ahead", False
+        ) else "no destination"
+        cv2.putText(image, label, (8, 18),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 220, 255), 1,
                     cv2.LINE_AA)
         return image

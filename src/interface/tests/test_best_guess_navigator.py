@@ -1,56 +1,52 @@
 import unittest
+from types import SimpleNamespace
 
-from interface.settings import LensContext, SettingsRegistry
+import numpy as np
+
+from compute.module.map_geometry import Pose2D
+from compute.module.obstacle_map import ObstacleMap
 from lenses.best_guess_navigator import BestGuessNavigatorLens
 
 
 class BestGuessNavigatorLensTests(unittest.TestCase):
-    def _lens(self, **changes):
-        settings = SettingsRegistry()
-        settings.register(BestGuessNavigatorLens.manifest)
-        for key, value in changes.items():
-            settings.set("best_guess_navigator", key, value)
+    def _lens(self):
         lens = BestGuessNavigatorLens()
-        lens.start(LensContext(settings, None))
+        lens.start(None)
         return lens
 
-    def test_apartment_is_the_default_profile(self):
+    def test_lens_has_no_manual_settings(self):
         lens = self._lens()
-        self.assertEqual(lens._profile(), "apartment")
-        self.assertEqual(lens._selection_options(), {"profile": "apartment"})
+        self.assertEqual(lens.manifest.settings, ())
 
-    def test_custom_profile_exposes_destination_acceptance_options(self):
-        lens = self._lens(
-            destination_profile="custom",
-            minimum_target_distance_m=0.6,
-            minimum_clearance_m=0.1,
-            preferred_clearance_m=0.4,
-            open_space_radius_m=0.3,
-            allow_unknown_approach=False,
+    def test_clear_ahead_is_exposed_without_speech(self):
+        states = np.full((40, 40), ObstacleMap.FREE, np.uint8)
+        obstacle_map = SimpleNamespace(
+            cell_m=0.1,
+            side=40,
+            origin_x_m=-2.0,
+            origin_z_m=-2.0,
+            settings={"min_range_m": 0.5, "max_range_m": 3.0},
+            tracking_ok=True,
+            pose=Pose2D(),
+            state_grid=lambda: states,
         )
-        self.assertEqual(
-            lens._selection_options(),
-            {
-                "profile": "apartment",
-                "min_distance_m": 0.6,
-                "min_clearance_m": 0.1,
-                "preferred_clearance_m": 0.4,
-                "open_space_radius_m": 0.3,
-                "allow_unknown_path": False,
-            },
+        snapshot = SimpleNamespace(
+            timestamp_s=0.0,
+            pose=Pose2D(),
+            obstacle_map=obstacle_map,
+        )
+        lens = self._lens()
+
+        first = lens.update(snapshot, None)
+        second = lens.update(
+            SimpleNamespace(timestamp_s=0.1, pose=Pose2D(), obstacle_map=obstacle_map),
+            None,
         )
 
-    def test_custom_clearance_settings_are_validated(self):
-        self.assertIsNone(
-            BestGuessNavigatorLens.validate_settings(
-                {"minimum_clearance_m": 0.1, "preferred_clearance_m": 0.2}
-            )
-        )
-        self.assertIsNotNone(
-            BestGuessNavigatorLens.validate_settings(
-                {"minimum_clearance_m": 0.3, "preferred_clearance_m": 0.2}
-            )
-        )
+        self.assertEqual(first.header_text, "All clear: keep walking")
+        self.assertEqual(first.speech, ())
+        self.assertTrue(first.view_payload.clear_ahead)
+        self.assertEqual(second.speech, ())
 
 
 if __name__ == "__main__":
