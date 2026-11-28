@@ -85,6 +85,7 @@ class SettingsTarget:
     registry: object
     on_commit: object = None
     on_leave: object = None
+    validate: object = None
 
 
 class SettingsEditor:
@@ -348,6 +349,17 @@ class SettingsEditor:
         new_value = self.pending_value
         values = self.target.registry.values(self.target.scope_id)
         values[spec.key] = new_value
+        if self.target.validate is not None:
+            error = self.target.validate(values)
+            if error:
+                self.state = self.EDIT
+                self._transition_speech = (SpeechRequest(
+                    error,
+                    category=SpeechCategory.ERROR,
+                    message_id=f"settings.{spec.key}.invalid",
+                    message_type=SpeechMessageType.MENU_OPTION,
+                ),)
+                return
         self.target.registry.commit(self.target.scope_id, values)
         if self.target.on_commit:
             self.target.on_commit()

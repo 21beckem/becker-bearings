@@ -131,6 +131,10 @@ class Lens:
     def start(self, context):
         pass
 
+    def validate_settings(self, values):
+        """Return an error message for invalid lens settings, or ``None``."""
+        return None
+
     def update(self, snapshot, input_state):
         return LensOutput()
 

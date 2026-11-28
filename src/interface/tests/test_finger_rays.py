@@ -48,7 +48,22 @@ class FingerRaysLensTests(unittest.TestCase):
                             -20.0 + index * 20.0, 1.0, "current")
             for index in range(4)
         )
-        return FingerRayAnalysis(80.0, 3.0, 0.5, slot_count, sectors, 4, True)
+        return FingerRayAnalysis(
+            hfov_deg=80.0,
+            max_range_m=3.0,
+            min_range_m=0.5,
+            slot_count=slot_count,
+            sectors=sectors,
+            distance_boundaries_m=(1.333333, 2.166667) if slot_count == 3
+            else (1.0, 1.5, 2.0, 2.5),
+            distance_levels_m=(0.916667, 1.75, 2.583333) if slot_count == 3
+            else (0.75, 1.25, 1.75, 2.25, 2.75),
+            distance_gap_growth=1.0,
+            inner_width_deg=20.0,
+            outer_width_deg=20.0,
+            object_samples=4,
+            tracking_ok=True,
+        )
 
     def _lens(self, **changes):
         settings = SettingsRegistry()

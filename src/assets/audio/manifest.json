@@ -490,6 +490,238 @@
       "fingerprint": "137e2c06cc326f0a7f9a7c4db6a217d0e2dd0ccdf3e67ede9bc95ba08a0f1d7c"
     },
     {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.5",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 5",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.5.wav",
+      "fingerprint": "5f917b290d71d382a75512625a56333e50e6f20af55ce35678ff020ceb76aa20"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.10",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 10",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.10.wav",
+      "fingerprint": "37af980695fafedbd34ee6941bd0794a98c5d287189714964f0e1253c9a2dacc"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.15",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 15",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.15.wav",
+      "fingerprint": "48b5cb00029324fcffcfd4eba99d6108d3e07af7b1d113f736b60fa2d877a6df"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.20",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 20",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.20.wav",
+      "fingerprint": "ba8420b0b5cc510f6ef6888537aa04f46bbd12f2b34803a148a08bc1a25cc30e"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.25",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 25",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.25.wav",
+      "fingerprint": "0cf71bd40b1d26c4814affa55369fc80c3d835de0ef4259b6e09377f62af7406"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.30",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 30",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.30.wav",
+      "fingerprint": "12dc3024b64f660ff051e500a8c3c4b79d1976c677222cbc893327a0858968e6"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.35",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 35",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.35.wav",
+      "fingerprint": "f957785a6e79155409ff13a5e352407de9c533ad9704f4a09b7885ea3cd2efe8"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.40",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 40",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.40.wav",
+      "fingerprint": "17cf8c27ce926864bcdcefa999f471c80310949bdf84d1fc93fc45a0c1bee054"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.45",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 45",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.45.wav",
+      "fingerprint": "65bf711309ce24658f964c82108a69a81b75e4748ef153813ec3716b54be7d94"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.inner_slice_width_percent.50",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: inner slice width 50",
+      "file": "settings.confirm.apply.finger_rays.inner_slice_width_percent.50.wav",
+      "fingerprint": "943e275cd47d8b527bdd1cd7707458466511692759afa1a54287b591558858dc"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.5",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 5",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.5.wav",
+      "fingerprint": "cbf48932bf6db0409b84518267f6c2a5fe8290648d4abcc5534ff532d049c82b"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.10",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 10",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.10.wav",
+      "fingerprint": "040c4495fe2d9754f79a529470ebbc05b28cbbc7268fa90622922b48368ed364"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.15",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 15",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.15.wav",
+      "fingerprint": "9c53190437f3365adfc0c0f76429802c62a06634c1e24848204ab84cdd5be755"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.20",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 20",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.20.wav",
+      "fingerprint": "3181410d0b440888978befa11e34b5116a368b3e96369192605eb24f8b65a32e"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.25",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 25",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.25.wav",
+      "fingerprint": "9f91d414e606117cd18fdaa3fb8bd0dff88a28ebf4389c19c73c7d8c29d30237"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.30",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 30",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.30.wav",
+      "fingerprint": "b131547d2fc499d423fb370b136b1c6b5a211281a05b26faf07749b548a0899f"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.35",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 35",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.35.wav",
+      "fingerprint": "5d7a2b4bda3167f9ced76ebf60754084945533ba96ab7ed9109e72a0ac063708"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.40",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 40",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.40.wav",
+      "fingerprint": "a2efbe5c5a76d5325aad96e21225a76ee2aaa9e7145ff93bc9d1675c4cf1b021"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.45",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 45",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.45.wav",
+      "fingerprint": "babed979b085a78525921a43d8626c412762d4216af0ae8d7095f63887345748"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.outer_slice_width_percent.50",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: outer slice width 50",
+      "file": "settings.confirm.apply.finger_rays.outer_slice_width_percent.50.wav",
+      "fingerprint": "baba8af7d566736dd6e64e4eddf22f8491d16daa6a5863daad75f8af84f458fa"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.distance_gap_growth.1",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: distance gap growth 1",
+      "file": "settings.confirm.apply.finger_rays.distance_gap_growth.1.wav",
+      "fingerprint": "d6dd2a513607c66813e3e460ed6c12f462a7fbdc23eb3f149f76539efb0478cc"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.distance_gap_growth.1_25",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: distance gap growth 1.25",
+      "file": "settings.confirm.apply.finger_rays.distance_gap_growth.1_25.wav",
+      "fingerprint": "6bbe8b7e58de9f150f595f091908b8a4fb91b1f193b9f8f3cf6c1d934960f3e8"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.distance_gap_growth.1_5",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: distance gap growth 1.5",
+      "file": "settings.confirm.apply.finger_rays.distance_gap_growth.1_5.wav",
+      "fingerprint": "3a5a4e4d3ba5957a9edfd68ca33661d6a811ba7b3524713966372aa1f8cca54f"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.distance_gap_growth.1_75",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: distance gap growth 1.75",
+      "file": "settings.confirm.apply.finger_rays.distance_gap_growth.1_75.wav",
+      "fingerprint": "2943876e89fb9d13eb66b1714cf005f6ae5e7431973b2960dabe21f3e8f0f3df"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.distance_gap_growth.2",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: distance gap growth 2",
+      "file": "settings.confirm.apply.finger_rays.distance_gap_growth.2.wav",
+      "fingerprint": "d5e7833c8ce6e39a544fc9a7ce2d7cd76b4faae3188d3e50b63aae094cd23109"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.distance_gap_growth.2_25",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: distance gap growth 2.25",
+      "file": "settings.confirm.apply.finger_rays.distance_gap_growth.2_25.wav",
+      "fingerprint": "0a99327979a8aa8decf1e7ccfaecfb695b4f9685d2f5745fd0f6f801f0cb0f31"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.distance_gap_growth.2_5",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: distance gap growth 2.5",
+      "file": "settings.confirm.apply.finger_rays.distance_gap_growth.2_5.wav",
+      "fingerprint": "f421781f2b394e54b78491e7e0ea56ec652740354beef5623e56cc5b146d9936"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.distance_gap_growth.2_75",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: distance gap growth 2.75",
+      "file": "settings.confirm.apply.finger_rays.distance_gap_growth.2_75.wav",
+      "fingerprint": "e294030a03a5ea20b7a9085004989131536a04b34b8b9f14af9820eb9ea7c251"
+    },
+    {
+      "id": "settings.confirm.apply.finger_rays.distance_gap_growth.3",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: distance gap growth 3",
+      "file": "settings.confirm.apply.finger_rays.distance_gap_growth.3.wav",
+      "fingerprint": "af89d5d8c37bbe333f8ca5201ca55f04ffe762de34ed8325f5f892a3041ccc5b"
+    },
+    {
       "id": "settings.label.menu_instructions",
       "type": "MenuOption",
       "concatenate": true,
@@ -520,6 +752,30 @@
       "text": "Field distance",
       "file": "settings.label.ray_length_m.wav",
       "fingerprint": "cda7c90c6c5169add35e51adfdbf3b961a4b28e87b6e87519899cea32134740a"
+    },
+    {
+      "id": "settings.label.inner_slice_width_percent",
+      "type": "MenuOption",
+      "concatenate": true,
+      "text": "Inner slice width",
+      "file": "settings.label.inner_slice_width_percent.wav",
+      "fingerprint": "2a8d57f55b869d6c779b144c6316e1d42173867cc8084bf145e58e7dd5eddbed"
+    },
+    {
+      "id": "settings.label.outer_slice_width_percent",
+      "type": "MenuOption",
+      "concatenate": true,
+      "text": "Outer slice width",
+      "file": "settings.label.outer_slice_width_percent.wav",
+      "fingerprint": "edc0bd03f654eea8e94d6c2dd89595c64555af44e94fea21a8d7f353645f8c69"
+    },
+    {
+      "id": "settings.label.distance_gap_growth",
+      "type": "MenuOption",
+      "concatenate": true,
+      "text": "Distance gap growth",
+      "file": "settings.label.distance_gap_growth.wav",
+      "fingerprint": "d7e10bb7c07fb7de0d1e11259b3c7ad3ab6a6171b7232df54c498dd6b70dc7d8"
     },
     {
       "id": "settings.info.system.menu_instructions.option",
@@ -584,6 +840,54 @@
       "text": "Maximum distance represented by each sector.",
       "file": "settings.info.finger_rays.ray_length_m.description.wav",
       "fingerprint": "a235693715126e40aeb82e0a9c7f4d602b8e8053e7ece79811832f5c3a4fa959"
+    },
+    {
+      "id": "settings.info.finger_rays.inner_slice_width_percent.option",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Hear what inner slice width does.",
+      "file": "settings.info.finger_rays.inner_slice_width_percent.option.wav",
+      "fingerprint": "7cb4e537ee26ae4d3890fb2315074cb9659abcbe26a172853bb4474f59720406"
+    },
+    {
+      "id": "settings.info.finger_rays.inner_slice_width_percent.description",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Width of each inner slice as a percentage of the camera field of view. The two inner slices are always equal.",
+      "file": "settings.info.finger_rays.inner_slice_width_percent.description.wav",
+      "fingerprint": "e9dd06e8ab7541416297d2b512a2e3ddd71b07a6c7e4cccdfee4069555d17d6b"
+    },
+    {
+      "id": "settings.info.finger_rays.outer_slice_width_percent.option",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Hear what outer slice width does.",
+      "file": "settings.info.finger_rays.outer_slice_width_percent.option.wav",
+      "fingerprint": "c8f9f0c7f7913392ada15c51dd21c0c1959eacdff04c0e64dbe25002632131c9"
+    },
+    {
+      "id": "settings.info.finger_rays.outer_slice_width_percent.description",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Width of each outer slice as a percentage of the camera field of view. The two outer slices are always equal.",
+      "file": "settings.info.finger_rays.outer_slice_width_percent.description.wav",
+      "fingerprint": "a8fd244d0a5cc0d5af7191566ff999db2af1ddbfdc152a3f314c41f35593b832"
+    },
+    {
+      "id": "settings.info.finger_rays.distance_gap_growth.option",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Hear what distance gap growth does.",
+      "file": "settings.info.finger_rays.distance_gap_growth.option.wav",
+      "fingerprint": "36eb5fb0911625d05c21efc0c02e35c1d73abb0a6c2dd6eeb65f2f0aad5c60ae"
+    },
+    {
+      "id": "settings.info.finger_rays.distance_gap_growth.description",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Multiplier for each successive distance band. One is evenly spaced; larger values make farther bands wider.",
+      "file": "settings.info.finger_rays.distance_gap_growth.description.wav",
+      "fingerprint": "f84566613a2c51482213fa7bfebeecee9c770b1c85df801ba71ed47d8484bd31"
     }
   ]
 }

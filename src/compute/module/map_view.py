@@ -88,12 +88,16 @@ def render_finger_rays(grid, analysis, pixels_per_cell=3):
                                      analysis.sectors[-1].end_deg),
              (235, 235, 235), 1, cv2.LINE_AA)
 
-    # One tick arc per boundary between tactile distance levels. In the
-    # default mode this produces two close/near/far boundaries; with palm
-    # enabled it produces four boundaries for five levels.
-    span = analysis.max_range_m - analysis.min_range_m
-    for boundary in range(1, analysis.slot_count):
-        distance = analysis.min_range_m + span * boundary / analysis.slot_count
+    # One tick arc per boundary between tactile distance levels. These are
+    # deliberately non-uniform when the lens uses progressive distance gaps.
+    boundaries = analysis.distance_boundaries_m
+    if not boundaries:
+        span = analysis.max_range_m - analysis.min_range_m
+        boundaries = tuple(
+            analysis.min_range_m + span * index / analysis.slot_count
+            for index in range(1, analysis.slot_count)
+        )
+    for distance in boundaries:
         arc = np.array([
             point_at(distance, angle)
             for angle in np.linspace(analysis.sectors[0].start_deg,

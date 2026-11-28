@@ -190,6 +190,31 @@ class MenuSettingsTests(unittest.TestCase):
             "Enabled currently on",
         )
 
+    def test_settings_validator_rejects_invalid_combination(self):
+        registry = SettingsRegistry()
+        registry.register_scope("test", (
+            SettingSpec("inner", "Inner", "float", 25.0, step=5.0),
+            SettingSpec("outer", "Outer", "float", 25.0, step=5.0),
+        ))
+        editor = SettingsEditor(SettingsTarget(
+            "test", "Test Settings", registry,
+            validate=lambda values: "Invalid combination"
+            if values["inner"] + values["outer"] > 50.0 else None,
+        ))
+
+        editor.update(None, HandInputState())
+        editor.update(None, HandInputState(button_pressed=True))
+        editor.update(None, HandInputState(joystick=1.0, timestamp_s=1.0))
+        editor.update(None, HandInputState(joystick=1.0, timestamp_s=2.0))
+        editor.update(None, HandInputState(button_pressed=True, timestamp_s=3.0))
+        result = editor.update(
+            None, HandInputState(button_pressed=True, timestamp_s=4.0)
+        )
+
+        self.assertEqual(registry.get("test", "inner"), 25.0)
+        self.assertEqual(result.speech[0].text, "Invalid combination")
+        self.assertEqual(editor.state, SettingsEditor.EDIT)
+
     def test_cancel_keeps_setting_unchanged(self):
         registry = SettingsRegistry()
         registry.register_scope("test", (

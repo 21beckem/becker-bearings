@@ -310,6 +310,7 @@ class LensController:
                 f"{manifest.name} settings",
                 self.settings,
                 on_leave=self._close_quick_menu,
+                validate=getattr(self._active, "validate_settings", None),
             )
             self._quick_menu_root = self._quick_menu
             self._quick_menu = None

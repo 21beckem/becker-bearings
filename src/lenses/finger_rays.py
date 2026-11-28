@@ -1,5 +1,7 @@
 """Four-sector distance lens for the tactile grip."""
 
+from bisect import bisect_right
+
 from compute.module.finger_rays import analyze_finger_sectors
 from interface.contracts import (
     Lens, LensManifest, LensOutput, SettingSpec, TactileFrame, TactileState,
@@ -11,8 +13,8 @@ class FingerRaysLens(Lens):
         lens_id="finger_rays",
         name="Finger Rays",
         description=(
-            "Splits the visible field into four equal sectors and encodes "
-            "the nearest object distance on each finger."
+            "Splits the visible field into symmetric inner and outer sectors "
+            "and encodes the nearest object distance on each finger."
         ),
         settings=(
             SettingSpec(
@@ -41,6 +43,48 @@ class FingerRaysLens(Lens):
                 maximum=3.0,
                 label_audio_key="settings.label.ray_length_m",
             ),
+            SettingSpec(
+                key="inner_slice_width_percent",
+                label="Inner slice width",
+                value_type="float",
+                default=25.0,
+                description=(
+                    "Width of each inner slice as a percentage of the camera field of view. "
+                    "The two inner slices are always equal."
+                ),
+                minimum=5.0,
+                maximum=50.0,
+                step=5.0,
+                label_audio_key="settings.label.inner_slice_width_percent",
+            ),
+            SettingSpec(
+                key="outer_slice_width_percent",
+                label="Outer slice width",
+                value_type="float",
+                default=25.0,
+                description=(
+                    "Width of each outer slice as a percentage of the camera field of view. "
+                    "The two outer slices are always equal."
+                ),
+                minimum=5.0,
+                maximum=50.0,
+                step=5.0,
+                label_audio_key="settings.label.outer_slice_width_percent",
+            ),
+            SettingSpec(
+                key="distance_gap_growth",
+                label="Distance gap growth",
+                value_type="float",
+                default=1.0,
+                description=(
+                    "Multiplier for each successive distance band. One is evenly spaced; "
+                    "larger values make farther bands wider."
+                ),
+                minimum=1.0,
+                maximum=3.0,
+                step=0.25,
+                label_audio_key="settings.label.distance_gap_growth",
+            ),
         ),
     )
 
@@ -52,12 +96,30 @@ class FingerRaysLens(Lens):
     def start(self, context):
         self.context = context
 
+    @staticmethod
+    def validate_settings(values):
+        inner = float(values.get("inner_slice_width_percent", 25.0))
+        outer = float(values.get("outer_slice_width_percent", 25.0))
+        if 2.0 * (inner + outer) > 100.0:
+            return (
+                "The inner and outer slice widths together cannot exceed "
+                "the camera field of view."
+            )
+        return None
+
     def update(self, snapshot, input_state):
         values = self.context.settings.values(self.manifest.lens_id)
         include_palm = bool(values.get("include_palm", False))
         reverse = bool(values.get("reverse_distance_mapping", False))
         slot_count = 5 if include_palm else 3
         ray_length_m = float(values.get("ray_length_m", 3.0))
+        inner_width_percent = float(
+            values.get("inner_slice_width_percent", 25.0)
+        )
+        outer_width_percent = float(
+            values.get("outer_slice_width_percent", 25.0)
+        )
+        distance_gap_growth = float(values.get("distance_gap_growth", 1.0))
 
         points = [TactileState.OFF] * 20
         if snapshot is None:
@@ -74,6 +136,9 @@ class FingerRaysLens(Lens):
             snapshot.obstacle_map,
             ray_length_m,
             slot_count=slot_count,
+            inner_width_percent=inner_width_percent,
+            outer_width_percent=outer_width_percent,
+            distance_gap_growth=distance_gap_growth,
         )
         sector_lines = []
         detected = 0
@@ -98,8 +163,11 @@ class FingerRaysLens(Lens):
             header_text=header,
             info_title=self.manifest.name,
             info_lines=(
-                f"Four equal sectors across {analysis.hfov_deg:.1f}° of horizontal field of view.",
+                f"FOV: {analysis.hfov_deg:.1f}°; inner slices "
+                f"{analysis.inner_width_deg:.1f}°, outer slices "
+                f"{analysis.outer_width_deg:.1f}°.",
                 f"Range: {analysis.min_range_m:.2f}–{analysis.max_range_m:.2f} m; {level_text}.",
+                f"Distance gap growth: {analysis.distance_gap_growth:g}×.",
                 f"Mapping: {direction}.",
                 *sector_lines,
             ),
@@ -109,10 +177,17 @@ class FingerRaysLens(Lens):
 
     @staticmethod
     def _point_offset(distance_m, analysis, reverse):
-        span = analysis.max_range_m - analysis.min_range_m
-        fraction = max(0.0, min(1.0, (distance_m - analysis.min_range_m) / span))
-        band_from_close = min(analysis.slot_count - 1,
-                              int(fraction * analysis.slot_count))
+        boundaries = analysis.distance_boundaries_m
+        if not boundaries:
+            span = analysis.max_range_m - analysis.min_range_m
+            boundaries = tuple(
+                analysis.min_range_m + span * index / analysis.slot_count
+                for index in range(1, analysis.slot_count)
+            )
+        band_from_close = bisect_right(
+            boundaries, float(distance_m)
+        )
+        band_from_close = min(analysis.slot_count - 1, max(0, band_from_close))
         if reverse:
             return band_from_close
         return analysis.slot_count - 1 - band_from_close

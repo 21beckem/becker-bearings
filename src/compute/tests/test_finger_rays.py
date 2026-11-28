@@ -1,6 +1,7 @@
 import pathlib
 import sys
 import unittest
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -61,6 +62,40 @@ class FingerRayAnalysisTests(unittest.TestCase):
         self.assertTrue(all(sector.source == "map" for sector in analysis.sectors))
         self.assertTrue(all(sector.nearest_distance_m is not None
                             for sector in analysis.sectors))
+
+    def test_inner_and_outer_widths_are_symmetric_and_control_fov(self):
+        analysis = analyze_finger_sectors(
+            self._frame(), self._map(), 3.0,
+            inner_width_percent=25.0, outer_width_percent=12.5)
+        camera_hfov = math.degrees(2.0 * math.atan(2.0))
+        inner = camera_hfov * 0.25
+        outer = camera_hfov * 0.125
+        effective = 2.0 * (inner + outer)
+        self.assertAlmostEqual(analysis.hfov_deg, effective)
+        self.assertEqual(
+            [(round(s.start_deg, 3), round(s.end_deg, 3))
+             for s in analysis.sectors],
+            [(round(-effective / 2.0, 3), round(-inner, 3)),
+             (round(-inner, 3), 0.0),
+             (0.0, round(inner, 3)),
+             (round(inner, 3), round(effective / 2.0, 3))],
+        )
+
+    def test_distance_gap_growth_makes_far_bands_wider(self):
+        analysis = analyze_finger_sectors(
+            self._frame(), self._map(), 3.0, distance_gap_growth=2.0)
+        widths = np.diff([
+            analysis.min_range_m,
+            *analysis.distance_boundaries_m,
+            analysis.max_range_m,
+        ])
+        self.assertTrue(np.allclose(widths[1:] / widths[:-1], 2.0))
+
+    def test_sector_widths_cannot_exceed_camera_fov(self):
+        with self.assertRaises(ValueError):
+            analyze_finger_sectors(
+                self._frame(), self._map(), 3.0,
+                inner_width_percent=30.0, outer_width_percent=25.0)
 
     def test_floor_depth_does_not_trigger_a_sector(self):
         analysis = analyze_finger_sectors(
