@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import math
 
 from .destination_selector import Destination, DestinationSelection
-from .path_finder import PathPlan, StraightShotPathFinder
+from .path_finder import LocalPathFinder, PathPlan
 
 
 @dataclass(frozen=True)
@@ -39,7 +39,7 @@ class Navigator:
 
     def __init__(self, path_finder=None):
         self._destination = None
-        self.path_finder = path_finder or StraightShotPathFinder()
+        self.path_finder = path_finder or LocalPathFinder()
 
     @property
     def destination(self):

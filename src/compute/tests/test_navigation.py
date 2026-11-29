@@ -1,9 +1,13 @@
 import math
 import unittest
+from types import SimpleNamespace
+
+import numpy as np
 
 from module.destination_selector import Destination, DestinationSelection
 from module.map_geometry import Pose2D
 from module.navigation import Navigator
+from module.obstacle_map import ObstacleMap
 from module.path_finder import PathPlan
 
 
@@ -33,6 +37,26 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(state.destination, destination)
         self.assertEqual(state.candidate_count, 4)
         self.assertEqual(state.profile, "apartment")
+
+    def test_default_navigator_routes_around_known_map_hazards(self):
+        states = np.zeros((40, 40), np.uint8)
+        states[20:30, 20] = ObstacleMap.OBSTACLE
+        obstacle_map = SimpleNamespace(
+            cell_m=0.1,
+            origin_x_m=-2.0,
+            origin_z_m=-2.0,
+            state_grid=lambda: states,
+        )
+        navigator = Navigator()
+        destination = Destination(0.0, 1.5)
+
+        state = navigator.update(
+            Pose2D(), obstacle_map, destination=destination,
+        )
+
+        self.assertTrue(state.path.valid)
+        self.assertEqual(state.path.reason, "local path")
+        self.assertGreater(len(state.path.points), 2)
 
     def test_navigator_delegates_path_creation_to_the_injected_path_finder(self):
         class RecordingPathFinder:
