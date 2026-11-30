@@ -7,7 +7,7 @@
     "index": 1,
     "width": 1280,
     "height": 480,
-    "rotate_180": true,
+    "rotate_180": false,
     "recording": "apartment-1",
     "right_eye_delay_frames": 0
   },
