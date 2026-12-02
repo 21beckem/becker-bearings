@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Live CPU stereo obstacle map with a latest-frame capture thread."""
 
-from pathlib import Path
 from module.benchmark import Benchmark
 from module.config import load_config
 from module.depth_mapper import DepthMapper
+from module.floor_depth_infill import FloorDepthInfill
 from module.ground_plane import GroundPlaneEstimator
 from module.latest_camera_feed import LatestCameraFeed
 from module.recorded_camera_feed import CameraFeed, recording_by_name
@@ -16,14 +16,16 @@ from module.pose_tracker import PoseTracker
 
 def main(
         camera_feed_class: (type[CameraFeed | PhysicalCameraFeed]) = CameraFeed,
-        recorded_feed_name: (str | None) = None
+        recorded_feed_name: (str | None) = None,
+        show_filled_floor: bool = True
     ):
     config = load_config()
     depth = DepthMapper(config)
+    infill = FloorDepthInfill(config)
     ground = GroundPlaneEstimator(config)
     tracker = PoseTracker(config)
     grid = ObstacleMap(config)
-    bench = Benchmark().setup("capture", "depth", "mapping", "display")
+    bench = Benchmark().setup("capture", "depth", "infill", "mapping", "display")
     if recorded_feed_name is not None:
         config["camera"]["recording"] = recording_by_name(recorded_feed_name)
     try:
@@ -38,14 +40,19 @@ def main(
                     raise
                 with bench.measure("depth"):
                     result = depth.compute(left, right)
+                with bench.measure("infill"):
+                    filled_result = infill.fill(result, timestamp_s)
                 with bench.measure("mapping"):
-                    floor = ground.fit(result, timestamp_s)
+                    floor = ground.fit(filled_result, timestamp_s)
                     pose = tracker.update(result, floor, timestamp_s)
                     if tracker.reset_map or tracker.loop_closure:
                         grid.reset_local(tracker.map_epoch)
                     grid.integrate(result, floor, pose, timestamp_s)
                 with bench.measure("display"):
-                    window.update(result, grid)
+                    if show_filled_floor:
+                        window.update(filled_result, grid, show_inferred=True)
+                    else:
+                        window.update(result, grid)
     finally:
         bench.display()
         if config["benchmark"]["output"] is not None:
@@ -62,8 +69,15 @@ if __name__ == "__main__":
                         help="use the physical stereo camera instead of paced recording replay")
     parser.add_argument("--recording", default='', type=str, metavar="FILE",
                         help="path to a stereo recording file to replay instead of the physical camera")
+    disparity_preview = parser.add_mutually_exclusive_group()
+    disparity_preview.add_argument("--show-filled-floor", dest="show_filled_floor", action="store_true",
+                                   help="show completed floor disparity (default)")
+    disparity_preview.add_argument("--show-raw-disparity", dest="show_filled_floor", action="store_false",
+                                   help="show the original stereo disparity")
+    parser.set_defaults(show_filled_floor=True)
     args = parser.parse_args()
     main(
         PhysicalCameraFeed if args.camera else CameraFeed,
-        str(args.recording) if args.recording else None
+        str(args.recording) if args.recording else None,
+        args.show_filled_floor
     )

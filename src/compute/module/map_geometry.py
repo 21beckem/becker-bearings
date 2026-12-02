@@ -20,12 +20,14 @@ class Pose2D:
 
 
 def sample_points(result, stride, min_range_m, max_range_m, row_start=0,
-                  min_confidence=2):
-    """Return camera points and source rows/columns above a confidence threshold."""
+                  min_confidence=2, pixel_mask=None):
+    """Return camera points and source pixels that pass the sampling filters."""
     if stride < 1:
         raise ValueError("sample stride must be positive")
     mask = (result.confidence[row_start::stride, ::stride] >= min_confidence) & (
         result.disparity[row_start::stride, ::stride] > 0)
+    if pixel_mask is not None:
+        mask &= pixel_mask[row_start::stride, ::stride]
     rows, cols = np.nonzero(mask)
     rows = row_start + rows * stride
     cols = cols * stride

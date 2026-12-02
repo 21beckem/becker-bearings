@@ -12,8 +12,11 @@ from .calibration import Rectifier, load_calibration
 class DepthResult:
     """Arrays at working resolution; disparity is pixels, 0 means invalid.
 
-    confidence: 0 invalid, 1 weak (low texture), 2 solid.
+    confidence: 0 invalid, 1 weak or inferred, 2 solid.
     Q: reprojection matrix adjusted to the working resolution.
+    inferred_floor: optional mask of pixels filled from a floor plane.
+    source_depth: original stereo result when floor infill replaces measured samples.
+    right_gray: optional rectified right image at matching resolution.
     """
 
     disparity: np.ndarray
@@ -21,6 +24,9 @@ class DepthResult:
     gray: np.ndarray
     Q: np.ndarray
     max_disparity: int
+    inferred_floor: np.ndarray | None = None
+    source_depth: "DepthResult | None" = None
+    right_gray: np.ndarray | None = None
 
     @property
     def depth_m(self):
@@ -101,4 +107,5 @@ class DepthMapper:
         gradient = cv2.Sobel(cv2.GaussianBlur(left, (3, 3), 0), cv2.CV_32F, 1, 0, ksize=3)
         texture = cv2.boxFilter(np.abs(gradient), -1, (2 * self.block + 1, 2 * self.block + 1))
         confidence = np.where(disparity > 0, np.where(texture >= self._texture_min, 2, 1), 0).astype(np.uint8)
-        return DepthResult(disparity, confidence, left, self.Q, self.max_disparity)
+        return DepthResult(disparity, confidence, left, self.Q, self.max_disparity,
+                           right_gray=right)

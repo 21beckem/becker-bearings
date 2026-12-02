@@ -29,11 +29,13 @@ class ImageTools:
         return path
 
     @staticmethod
-    def depth_image(result):
+    def depth_image(result, show_inferred=False):
         """Color disparity: near is warm, far is cool; weak pixels dim, invalid dark."""
         values = np.clip(result.disparity * (255 / result.max_disparity), 0, 255).astype(np.uint8)
         image = cv2.applyColorMap(values, cv2.COLORMAP_TURBO)
         weak = result.confidence == 1
+        if show_inferred and result.inferred_floor is not None:
+            weak &= ~result.inferred_floor
         image[weak] = (image[weak] * 0.35).astype(np.uint8)
         image[result.disparity == 0] = (20, 20, 20)
         return image

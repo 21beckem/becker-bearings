@@ -185,10 +185,10 @@ class MapWindow:
         self.is_open = True
         return self
 
-    def update(self, result, grid):
+    def update(self, result, grid, *, show_inferred=False):
         if not self.is_open:
             return
-        depth_image = ImageTools.depth_image(result)
+        depth_image = ImageTools.depth_image(result, show_inferred=show_inferred)
         fov_deg = math.degrees(2 * math.atan(result.gray.shape[1] / (2 * result.Q[2, 3])))
         map_image = render_map(grid, pixels_per_cell=2, fov_deg=fov_deg)
         map_image = cv2.resize(map_image, (depth_image.shape[0], depth_image.shape[0]),

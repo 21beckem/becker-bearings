@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from module.config import load_config
 from module.depth_mapper import DepthResult
+from module.floor_depth_infill import FloorDepthInfill
 from module.ground_plane import FloorEstimate, GroundPlaneEstimator
 from module.map_geometry import camera_to_gravity, gravity_rotation, sample_points
 from module.map_geometry import Pose2D
@@ -102,6 +103,98 @@ def panorama_frame(yaw_deg):
 
 
 class GroundGeometryTests(unittest.TestCase):
+    def test_infill_completes_floor_gaps_and_preserves_obstacle_depth(self):
+        config = load_config()
+        scene, _, _ = synthetic_scene()
+        disparity = scene.disparity.copy()
+        confidence = scene.confidence.copy()
+        gap = np.s_[170:180, 80:95]
+        weak = np.s_[195:207, 120:135]
+        obstacle = np.s_[200:215, 225:245]
+        obstacle_gap = (207, 235)
+        disparity[gap] = 0
+        confidence[gap] = 0
+        disparity[weak] *= 0.8
+        confidence[weak] = 1
+        disparity[obstacle] *= 1.3
+        disparity[obstacle_gap] = 0
+        confidence[obstacle_gap] = 0
+        raw = DepthResult(disparity, confidence, scene.gray, scene.Q, scene.max_disparity)
+
+        filled = FloorDepthInfill(config).fill(raw)
+        for region in (gap, weak):
+            self.assertTrue(filled.inferred_floor[region].all())
+            np.testing.assert_allclose(filled.disparity[region], scene.disparity[region],
+                                       atol=1e-4)
+            self.assertTrue((filled.confidence[region] == 1).all())
+        self.assertFalse(filled.inferred_floor[obstacle].any())
+        np.testing.assert_array_equal(filled.disparity[confidence == 2],
+                                      disparity[confidence == 2])
+        self.assertEqual(raw.disparity[gap].max(), 0)
+        self.assertEqual(raw.confidence[gap].max(), 0)
+        self.assertIsNone(raw.inferred_floor)
+
+    def test_infill_skips_floor_projection_across_stair_edges(self):
+        config = load_config()
+        scene, _, _ = synthetic_scene()
+        disparity = scene.disparity.copy()
+        confidence = scene.confidence.copy()
+        gray = np.full_like(scene.gray, 40)
+        gray[155:192] = 115
+        gray[192:] = 190
+        disparity[152:158] *= 1.3
+        disparity[189:195] *= 1.3
+        disparity[205:215, 120:135] = 0
+        confidence[205:215, 120:135] = 0
+        stepped = DepthResult(disparity, confidence, gray, scene.Q, scene.max_disparity)
+
+        self.assertTrue(GroundPlaneEstimator(config).fit(stepped, 0).fresh)
+        self.assertIs(FloorDepthInfill(config).fill(stepped), stepped)
+
+    def test_infill_connects_grate_stripes_and_keeps_a_raised_object(self):
+        config = load_config()
+        scene, rotation, camera_height = synthetic_scene(pitch_deg=27)
+        xyz = cv2.reprojectImageTo3D(np.maximum(scene.disparity, 0.01), scene.Q)
+        x, _, z = np.moveaxis(xyz @ rotation.T, -1, 0)
+        grate = (np.abs(x) < 0.8) & (z > 1.25) & (z < 2.35)
+        obstacle = grate & (np.abs(x - 0.29) < 0.10) & (np.abs(z - 1.70) < 0.12)
+        for direction, axis in (("lengthwise", x), ("across", z), ("diagonal", 0.8 * x + 0.6 * z)):
+            with self.subTest(direction=direction):
+                slits = grate & (np.remainder(axis, 0.24) < 0.075) & ~obstacle
+                disparity = scene.disparity.copy()
+                disparity[slits] /= 1 + 0.30 / camera_height
+                disparity[obstacle] *= 1.42
+                gray = np.full_like(scene.gray, 145)
+                gray[slits] = 65
+                gray[obstacle] = 178
+                raw = DepthResult(disparity, scene.confidence, gray, scene.Q, scene.max_disparity)
+
+                filled = FloorDepthInfill(config).fill(raw)
+                self.assertIs(filled.source_depth, raw)
+                corrected = filled.inferred_floor & slits
+                self.assertGreater(np.count_nonzero(corrected), 0.70 * np.count_nonzero(slits))
+                np.testing.assert_allclose(filled.disparity[corrected], scene.disparity[corrected],
+                                           atol=1e-4)
+                np.testing.assert_array_equal(filled.disparity[obstacle], raw.disparity[obstacle])
+                ground = GroundPlaneEstimator(config)
+                measured, _ = ground._floor_samples(raw)
+                measured_after_fill, _ = ground._floor_samples(filled)
+                np.testing.assert_array_equal(measured_after_fill, measured)
+
+    def test_inferred_floor_cannot_refresh_fit_without_measured_support(self):
+        config = load_config()
+        raw, _, _ = synthetic_scene()
+        ground = GroundPlaneEstimator(config)
+        self.assertTrue(ground.fit(raw, 0).fresh)
+        inferred = raw.confidence == 2
+        filled = DepthResult(raw.disparity, inferred.astype(np.uint8), raw.gray,
+                             raw.Q, raw.max_disparity, inferred_floor=inferred)
+
+        floor = ground.fit(filled, 0.1)
+        self.assertFalse(floor.fresh)
+        self.assertEqual(floor.candidates, 0)
+        self.assertIs(FloorDepthInfill(config).fill(filled), filled)
+
     def test_uneven_concrete_seams_recover_floor_without_phantom_obstacles(self):
         config = load_config()
         clean, _, height = synthetic_scene()
