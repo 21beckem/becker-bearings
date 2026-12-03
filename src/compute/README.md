@@ -138,6 +138,19 @@ they conflict with older obstacle evidence. They are not labeled free unless flo
 was actually observed there. The viewer hatches recently traversed unknown cells
 in teal so the walked route remains distinct from measured free floor. Below-floor
 warnings fade to unknown after they stop being observed.
+
+Obstacle evidence is horizontally confidence-weighted because stereo depth near the
+left and right image edges is less reliable. The central
+`obstacle_edge_full_confidence_fraction` of the image contributes full evidence, then
+confidence tapers smoothly to `obstacle_edge_min_confidence` at either edge. With the
+defaults (`0.60`, `0.60`) and `persistence_required` set to `3`, a centered obstacle
+needs three observations while an extreme-edge obstacle needs five. A previously
+measured free cell remains free below `obstacle_floor_conflict_evidence`; at the
+default `1.0`, one extreme-edge observation is tolerated, while repeated edge evidence
+or one central observation changes the cell to unknown until the obstacle is
+confirmed. These settings affect above-floor obstacles only; drop-off warnings keep
+their existing conservative evidence rule.
+
 Small, low horizontal stereo fragments on patterned floors and isolated
 below-floor fragments remain unknown. This suppresses tile aliases and false
 drop-off warnings without marking those pixels free.

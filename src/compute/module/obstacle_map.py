@@ -12,10 +12,11 @@ from .map_geometry import camera_to_gravity, gravity_to_world_xz, sample_points
 class ObstacleMap:
     """World X right, Z forward, Y up; unknown is the default cell state.
 
-    Each pixel is first reduced to a per-frame cell observation. Three obstacle
-    observations among five integration frames promote persistent evidence;
-    subsequent observations strengthen it. Bare-floor evidence accrues more
-    slowly and cannot erase an obstacle in one frame. No unseen ray is carved.
+    Each pixel is first reduced to a per-frame cell observation. Weighted
+    obstacle observations over five integration frames promote persistent
+    evidence; observations near the horizontal image edges contribute less.
+    Bare-floor evidence accrues more slowly and cannot erase an obstacle in one
+    frame. No unseen ray is carved.
     """
 
     UNKNOWN, FREE, OBSTACLE, DANGER, REMEMBERED = range(5)
@@ -39,8 +40,10 @@ class ObstacleMap:
         self.last_floor_seen = np.full(shape, -np.inf, np.float64)
         self.last_danger_seen = np.full(shape, -np.inf, np.float64)
         self.last_traversed = np.full(shape, -np.inf, np.float64)
-        self._recent_obstacles = np.zeros((s["persistence_frames"], *shape), np.uint8)
-        self._recent_floor = np.zeros_like(self._recent_obstacles)
+        self._recent_obstacles = np.zeros(
+            (s["persistence_frames"], *shape), np.float32)
+        self._recent_floor = np.zeros(
+            (s["persistence_frames"], *shape), np.uint8)
         self._history_index = 0
         self._last_update_s = None
         self._now_s = 0.0
@@ -52,6 +55,13 @@ class ObstacleMap:
             raise ValueError("remembered_obstacle_mode must be tentative or confirmed")
         if s["memory_max_cells"] < 1:
             raise ValueError("memory_max_cells must be positive")
+        if not 0 <= s["obstacle_edge_full_confidence_fraction"] < 1:
+            raise ValueError(
+                "obstacle_edge_full_confidence_fraction must be at least 0 and less than 1")
+        if not 0 < s["obstacle_edge_min_confidence"] <= 1:
+            raise ValueError("obstacle_edge_min_confidence must be greater than 0 and at most 1")
+        if s["obstacle_floor_conflict_evidence"] <= 0:
+            raise ValueError("obstacle_floor_conflict_evidence must be positive")
         # Sparse session memory uses fixed world-cell coordinates, independent
         # of the recentering live grid. Values are [min height, max height,
         # last observed time, consecutive clear-ray votes].
@@ -311,6 +321,22 @@ class ObstacleMap:
         filtered[np.flatnonzero(danger)] &= supported[component]
         return filtered
 
+    def _obstacle_column_confidence(self, cols, image_width):
+        """Return smoothly tapered obstacle confidence by horizontal image position."""
+        if image_width < 1:
+            raise ValueError("image width must be positive")
+        s = self.settings
+        # Normalized distance is zero at the optical center and one at either
+        # image edge. The named fraction is therefore also the width of the
+        # central, full-confidence region as a fraction of the whole image.
+        edge_distance = np.abs(2 * (np.asarray(cols, np.float32) + 0.5) /
+                               image_width - 1)
+        start = s["obstacle_edge_full_confidence_fraction"]
+        taper = np.clip((edge_distance - start) / (1 - start), 0, 1)
+        smooth_taper = taper * taper * (3 - 2 * taper)
+        minimum = s["obstacle_edge_min_confidence"]
+        return (1 - (1 - minimum) * smooth_taper).astype(np.float32)
+
     def integrate(self, result, floor, pose, timestamp_s):
         """Integrate one observation, or only advance decay when pose/floor is unsafe."""
         self._decay(timestamp_s)
@@ -385,14 +411,20 @@ class ObstacleMap:
             np.maximum.at(self.max_height.ravel(), raw, height)
             np.minimum.at(self.min_height.ravel(), raw, height)
             slot = (self._history_index - 1) % len(self._recent_obstacles)
-            self._recent_obstacles[slot].ravel()[obs_flat] = 1
+            confidence = self._obstacle_column_confidence(
+                cols[inside & obstacle], result.disparity.shape[1])
+            np.maximum.at(self._recent_obstacles[slot].ravel(), raw, confidence)
             recent = self._recent_obstacles.reshape(len(self._recent_obstacles), -1)[:, obs_flat].sum(axis=0)
             confirmed = recent >= s["persistence_required"]
             old_hits = self.hits.ravel()[obs_flat]
             self.hits.ravel()[obs_flat] = np.where(
                 confirmed,
                 s["obstacle_evidence_cap"], old_hits)
-            self.floor_hits.ravel()[obs_flat] *= 0.5
+            # Low-confidence edge noise should not immediately destroy a
+            # cell's established floor prior. Once the weighted temporal rule
+            # confirms an obstacle, the normal obstacle-over-floor behavior
+            # resumes.
+            self.floor_hits.ravel()[obs_flat[confirmed]] *= 0.5
         if len(floor_flat):
             dense = floor_counts[floor_flat] >= s["floor_dense_min_samples"]
             solid_cells = floor_counts[floor_flat] > 0
@@ -409,7 +441,8 @@ class ObstacleMap:
             self._recent_floor[slot].ravel()[floor_flat[dense]] = 1
             recent_floor = self._recent_floor.reshape(len(self._recent_floor), -1)[:, floor_flat].sum(axis=0)
             recent_obstacles = self._recent_obstacles.reshape(len(self._recent_obstacles), -1)[:, floor_flat].sum(axis=0)
-            reconciled = (recent_floor >= s["floor_override_required"]) & (recent_obstacles == 0)
+            reconciled = ((recent_floor >= s["floor_override_required"]) &
+                          (recent_obstacles < s["obstacle_floor_conflict_evidence"]))
             self.hits.ravel()[floor_flat[reconciled]] = 0
             self.danger_hits.ravel()[floor_flat[reconciled]] = 0
             self.max_height.ravel()[floor_flat[reconciled]] = -np.inf
@@ -457,7 +490,8 @@ class ObstacleMap:
         obstacle = (age_ok & (self.hits >= s["obstacle_evidence_required"]) &
                     height_supported)
         free = (floor_age_ok & (self.floor_hits >= s["floor_evidence_required"]) &
-                (self.hits < 0.5) & (recent == 0) & ~danger)
+                (self.hits < 0.5) &
+                (recent < s["obstacle_floor_conflict_evidence"]) & ~danger)
         states[free] = self.FREE
         states[obstacle] = self.OBSTACLE
         states[danger] = self.DANGER

@@ -276,6 +276,53 @@ class SingleFrameMapTests(unittest.TestCase):
 
 
 class TemporalMapTests(unittest.TestCase):
+    def test_obstacle_confidence_is_full_in_center_and_tapers_at_edges(self):
+        grid = ObstacleMap(load_config())
+        confidence = grid._obstacle_column_confidence(
+            np.array([0, 63, 64, 160, 255, 256, 319]), 320)
+        self.assertAlmostEqual(confidence[0],
+                               grid.settings["obstacle_edge_min_confidence"],
+                               places=2)
+        self.assertAlmostEqual(confidence[-1],
+                               grid.settings["obstacle_edge_min_confidence"],
+                               places=2)
+        np.testing.assert_allclose(confidence[2:5], 1)
+        self.assertLess(confidence[1], confidence[2])
+        self.assertGreater(confidence[-2], confidence[-1])
+
+    def test_edge_noise_needs_more_frames_than_center_to_replace_known_floor(self):
+        config = load_config()
+        grid = ObstacleMap(config)
+        row, edge_col, center_col = 60, 40, 80
+        grid.floor_hits[row, [edge_col, center_col]] = 5
+        grid.last_floor_seen[row, [edge_col, center_col]] = 0
+        grid._now_s = 0
+        edge_weight = config["map"]["obstacle_edge_min_confidence"]
+        grid._recent_obstacles[0, row, edge_col] = edge_weight
+        grid._recent_obstacles[0, row, center_col] = 1
+        states = grid.state_grid()
+        self.assertEqual(states[row, edge_col], grid.FREE)
+        self.assertEqual(states[row, center_col], grid.UNKNOWN)
+        grid._recent_obstacles[1:3, row, edge_col] = edge_weight
+        grid._recent_obstacles[1:3, row, center_col] = 1
+        self.assertLess(grid._recent_obstacles[:, row, edge_col].sum(),
+                        config["map"]["persistence_required"])
+        self.assertEqual(grid._recent_obstacles[:, row, center_col].sum(),
+                         config["map"]["persistence_required"])
+        grid._recent_obstacles[3:, row, edge_col] = edge_weight
+        self.assertAlmostEqual(grid._recent_obstacles[:, row, edge_col].sum(),
+                               config["map"]["persistence_required"])
+
+    def test_edge_confidence_settings_are_tunable(self):
+        config = load_config()
+        config["map"]["obstacle_edge_full_confidence_fraction"] = 0.25
+        config["map"]["obstacle_edge_min_confidence"] = 0.4
+        grid = ObstacleMap(config)
+        confidence = grid._obstacle_column_confidence(np.array([0, 80, 160]), 320)
+        self.assertAlmostEqual(confidence[0], 0.4, places=2)
+        self.assertLess(confidence[1], 1)
+        self.assertAlmostEqual(confidence[2], 1, places=5)
+
     def test_stale_floor_does_not_paint_obstacles_or_danger(self):
         config = load_config()
         result, _, _ = synthetic_scene(1.5, dropoff_m=0.35)
