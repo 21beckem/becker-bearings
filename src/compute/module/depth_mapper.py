@@ -113,6 +113,38 @@ class DepthMapper:
                          coordinate_frame="image",
                          metadata={"color_map": "disparity",
                                    "max_disparity": self.max_disparity})
+            raw_rows, raw_cols = np.nonzero(raw_disparity > 0)
+            raw_values = raw_disparity[raw_rows, raw_cols].astype(np.float64)
+            raw_homogeneous = self.Q @ np.stack(
+                (raw_cols, raw_rows, raw_values, np.ones_like(raw_values))
+            )
+            raw_finite = np.isfinite(raw_homogeneous).all(axis=0)
+            raw_valid_w = raw_homogeneous[3] > 1e-9
+            raw_valid = raw_finite & raw_valid_w
+            raw_points = np.full((len(raw_rows), 3), np.nan, np.float32)
+            raw_points[raw_valid] = (
+                raw_homogeneous[:3, raw_valid] /
+                raw_homogeneous[3, raw_valid]
+            ).T.astype(np.float32)
+            raw_forward = np.isfinite(raw_points).all(axis=1) & (raw_points[:, 2] > 0)
+            raw_reasons = reasons[raw_rows, raw_cols].copy()
+            raw_reasons[~raw_finite] |= int(RejectionReason.NONFINITE_REPROJECTION)
+            raw_reasons[raw_finite & ~raw_valid_w] |= int(
+                RejectionReason.INVALID_HOMOGENEOUS_W
+            )
+            raw_reasons[raw_valid & ~raw_forward] |= int(
+                RejectionReason.NONFINITE_REPROJECTION
+            )
+            trace.record(
+                "depth.disparity.raw.cloud", raw_points,
+                display_mode="point-cloud", stage="depth",
+                accepted=raw_forward, rejection_reason=raw_reasons,
+                source_indices=np.column_stack((raw_rows, raw_cols)),
+                color_values=raw_values, color_max=self.max_disparity,
+                coordinate_frame="camera",
+                metadata={"color_map": "disparity",
+                          "max_disparity": self.max_disparity},
+                display_label="Raw Disparity Cloud", display_group="depth")
         disparity[disparity < self._min_disparity] = 0
         below_min = (raw_disparity > 0) & (raw_disparity < self._min_disparity)
         reasons[below_min] |= int(RejectionReason.BELOW_MIN_DISPARITY)

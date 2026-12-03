@@ -83,6 +83,11 @@ class TraceTests(unittest.TestCase):
         trace = ComputeTrace(enabled=True)
         result = mapper.compute(image, image.copy(), trace=trace)
         self.assertIn("depth.disparity.raw", trace.names)
+        raw_cloud = trace.get("depth.disparity.raw.cloud")
+        self.assertEqual(raw_cloud.display_mode, TraceDisplayMode.POINT_CLOUD)
+        self.assertEqual(raw_cloud.coordinate_frame, "camera")
+        self.assertEqual(len(raw_cloud.color_values), len(raw_cloud.values))
+        self.assertEqual(raw_cloud.color_max, mapper.max_disparity)
         self.assertIn("depth.disparity.final", trace.names)
         np.testing.assert_array_equal(
             trace.get("depth.disparity.final").values, result.disparity)
@@ -155,6 +160,14 @@ class TraceTests(unittest.TestCase):
         self.assertGreater(len(cloud.points), 0)
         self.assertIn("cloud.candidate_mask", trace.names)
         self.assertIn("cloud.points", trace.names)
+        cloud_layer = trace.get("cloud.points")
+        np.testing.assert_array_equal(
+            cloud_layer.color_values,
+            result.disparity[
+                cloud_layer.source_indices[:, 0], cloud_layer.source_indices[:, 1]
+            ],
+        )
+        self.assertEqual(cloud_layer.color_max, result.max_disparity)
         self.assertIn("cloud.voxel_cells", trace.names)
         self.assertIn("cloud.downsampled_points", trace.names)
         self.assertEqual(len(downsampled.points),

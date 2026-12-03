@@ -158,7 +158,7 @@ class PointCloudPanel(QWidget):
             self._fit_pending = False
             self._fit(display_points)
 
-    def set_trace_layer(self, layer):
+    def set_trace_layer(self, layer, result=None):
         """Display an explicitly-declared trace point layer."""
         if self._scatter is None:
             return
@@ -169,21 +169,43 @@ class PointCloudPanel(QWidget):
         points = np.asarray(values[:, :3], dtype=np.float32)
         rejection_reason = layer.rejection_reason
         accepted = layer.accepted
+        color_values = getattr(layer, "color_values", None)
+        color_max = getattr(layer, "color_max", None)
+        if color_values is None and result is not None:
+            source_indices = getattr(layer, "source_indices", None)
+            disparity = getattr(result, "disparity", None)
+            if source_indices is not None and disparity is not None:
+                source_indices = np.asarray(source_indices)
+                if (source_indices.ndim == 2 and source_indices.shape[1] >= 2 and
+                        len(source_indices) == len(points)):
+                    rows = source_indices[:, 0].astype(np.intp, copy=False)
+                    cols = source_indices[:, 1].astype(np.intp, copy=False)
+                    in_bounds = (
+                        (rows >= 0) & (rows < disparity.shape[0]) &
+                        (cols >= 0) & (cols < disparity.shape[1])
+                    )
+                    if np.all(in_bounds):
+                        color_values = np.asarray(disparity[rows, cols])
+                        color_max = getattr(result, "max_disparity", None)
         if accepted is not None and len(accepted) == len(points):
             keep = np.asarray(accepted, dtype=bool)
             points = points[keep]
+            if color_values is not None and len(color_values) == len(keep):
+                color_values = np.asarray(color_values)[keep]
             if rejection_reason is not None and len(rejection_reason) == len(keep):
                 rejection_reason = np.asarray(rejection_reason)[keep]
         points = self._trace_display_points(points, layer.coordinate_frame)
         if len(points) > self._MAX_POINTS:
             indices = np.linspace(0, len(points) - 1, self._MAX_POINTS, dtype=np.int64)
             points = points[indices]
+            if color_values is not None and len(color_values) >= len(indices):
+                color_values = np.asarray(color_values)[indices]
             if rejection_reason is not None and len(rejection_reason) >= len(indices):
                 rejection_reason = np.asarray(rejection_reason)[indices]
         if len(points) == 0:
             self._clear_points("0 points")
             return
-        colors = self._trace_colors(points, rejection_reason)
+        colors = self._trace_colors(points, rejection_reason, color_values, color_max)
         self._scatter.setData(pos=points, color=colors)
         self._last_points = points
         frame = getattr(layer, "coordinate_frame", None) or "unspecified frame"
@@ -239,14 +261,29 @@ class PointCloudPanel(QWidget):
         self._count.setText(message)
 
     @staticmethod
-    def _trace_colors(points, rejection_reason=None):
-        values = np.asarray(points[:, 2], dtype=np.float32)
-        finite = np.isfinite(values)
-        if not finite.any():
-            rgb = np.full((len(points), 3), 0.6, dtype=np.float32)
+    def _trace_colors(points, rejection_reason=None, color_values=None, color_max=None):
+        if color_values is not None and len(color_values) == len(points):
+            values = np.asarray(color_values, dtype=np.float32)
+            finite = np.isfinite(values)
+            if finite.any():
+                maximum = color_max
+                if maximum is None:
+                    maximum = float(np.max(values[finite]))
+                safe_values = np.where(finite, values, 0.0)
+                bgr = ImageTools.disparity_color_map(
+                    safe_values.reshape(-1, 1), maximum
+                )[:, 0]
+                rgb = bgr[:, ::-1].astype(np.float32) / 255.0
+            else:
+                rgb = np.full((len(points), 3), 0.6, dtype=np.float32)
         else:
-            bgr = ImageTools.distance_color_map(values.reshape(-1, 1))[:, 0]
-            rgb = bgr[:, ::-1].astype(np.float32) / 255.0
+            values = np.asarray(points[:, 2], dtype=np.float32)
+            finite = np.isfinite(values)
+            if not finite.any():
+                rgb = np.full((len(points), 3), 0.6, dtype=np.float32)
+            else:
+                bgr = ImageTools.distance_color_map(values.reshape(-1, 1))[:, 0]
+                rgb = bgr[:, ::-1].astype(np.float32) / 255.0
         if rejection_reason is not None and len(rejection_reason) == len(points):
             rejected = np.asarray(rejection_reason) != 0
             rgb[rejected] *= 0.45

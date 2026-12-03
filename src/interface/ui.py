@@ -146,8 +146,12 @@ class DebugPanel(QWidget):
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self._tree.setColumnWidth(1, 22)
         self._tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self._tree.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._tree.itemClicked.connect(self._tree_clicked)
+        # Handle the action on press so a live snapshot refresh cannot replace
+        # the row before the usual release-time itemClicked signal arrives.
+        # The panel itself still receives startup focus, so this does not put
+        # the search field or tree in the way of the global hotkeys initially.
+        self._tree.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._tree.itemPressed.connect(self._tree_clicked)
         self._tree.itemCollapsed.connect(self._group_collapsed)
         self._tree.itemExpanded.connect(self._group_expanded)
 
@@ -293,8 +297,13 @@ class DebugPanel(QWidget):
             for child_index in range(root.childCount()):
                 child = root.child(child_index)
                 if child.data(0, Qt.ItemDataRole.UserRole) == name:
-                    self._tree.setCurrentItem(child)
-                    return
+                    # Do not expand a collapsed group just to restore the
+                    # active-row highlight. The collapsed state is user UI
+                    # state and must remain authoritative.
+                    if root.isExpanded():
+                        self._tree.setCurrentItem(child)
+                        return
+
 
     def _tree_clicked(self, item, column):
         if item.parent() is None:
@@ -302,7 +311,7 @@ class DebugPanel(QWidget):
             item.setExpanded(not item.isExpanded())
             self._tree.clearSelection()
             self._tree.setCurrentItem(None)
-            if self._selected_name:
+            if item.isExpanded() and self._selected_name:
                 self._select_tree_name(self._selected_name)
             return
         name = item.data(0, Qt.ItemDataRole.UserRole)
@@ -318,6 +327,7 @@ class DebugPanel(QWidget):
                 self._settings.save()
             self._rebuild_tree()
             return
+        self._tree.setCurrentItem(item)
         self._selected_name = name
         self._restore_pending = False
         if self._settings is not None:
@@ -368,7 +378,9 @@ class DebugPanel(QWidget):
             self._image.set_image(image)
             self._stack.setCurrentWidget(self._image)
         elif layer.display_mode == TraceDisplayMode.POINT_CLOUD:
-            self._point_cloud.set_trace_layer(layer)
+            self._point_cloud.set_trace_layer(
+                layer, result=None if self._snapshot is None else self._snapshot.result
+            )
             self._stack.setCurrentWidget(self._point_cloud)
         else:
             self._info.setText(self._layer_details(layer))

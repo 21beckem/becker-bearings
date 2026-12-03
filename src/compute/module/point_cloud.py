@@ -18,6 +18,7 @@ class PointCloud:
     # cloud by the same disparity/confidence information as the depth image.
     disparity: np.ndarray | None = None
     confidence: np.ndarray | None = None
+    max_disparity: float | None = None
 
     @classmethod
     def from_depth(cls, result, min_confidence=2,
@@ -48,12 +49,14 @@ class PointCloud:
             trace.record("cloud.points", points, display_mode="point-cloud", stage="cloud", accepted=forward,
                          rejection_reason=reasons,
                          source_indices=np.column_stack((rows, cols)),
+                         color_values=disparity, color_max=result.max_disparity,
                          coordinate_frame="camera")
         return cls(
             points[forward],
             result.gray[rows, cols][valid][forward],
             disparity[valid][forward].astype(np.float32),
             result.confidence[rows, cols][valid][forward],
+            result.max_disparity,
         )
 
     def downsample(self, voxel_size, trace: ComputeTrace | None = None):
@@ -66,6 +69,7 @@ class PointCloud:
                 self.intensity.copy(),
                 None if self.disparity is None else self.disparity.copy(),
                 None if self.confidence is None else self.confidence.copy(),
+                self.max_disparity,
             )
         cells = np.floor(self.points / voxel_size).astype(np.int64)
         _, inverse, counts = np.unique(cells, axis=0, return_inverse=True, return_counts=True)
@@ -93,10 +97,11 @@ class PointCloud:
         if trace is not None and trace.enabled:
             trace.record("cloud.downsampled_points", points, display_mode="point-cloud", stage="cloud",
                          accepted=np.ones(len(points), bool),
+                         color_values=disparity, color_max=self.max_disparity,
                          coordinate_frame="camera",
                          metadata={"voxel_size": float(voxel_size),
                                    "source_count": int(len(self.points))})
-        return PointCloud(points, intensity, disparity, confidence)
+        return PointCloud(points, intensity, disparity, confidence, self.max_disparity)
 
     def export(self, path):
         """Write binary little-endian PLY, including grayscale RGB per vertex."""
