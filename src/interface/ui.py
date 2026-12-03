@@ -6,23 +6,26 @@ import cv2
 import numpy as np
 
 from compute.module.image_tools import ImageTools
+from compute.module.trace import TraceDisplayMode
 from compute.module.map_view import (
     render_best_guess_navigator, render_finger_rays, render_map,
 )
 
 try:
     from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-    from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+    from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
     from PySide6.QtSvg import QSvgRenderer
     from PySide6.QtWidgets import (
-        QApplication, QGridLayout, QLabel, QMainWindow, QTabWidget, QVBoxLayout, QWidget,
+        QApplication, QAbstractItemView, QGridLayout, QHBoxLayout, QHeaderView,
+        QLabel, QLineEdit, QMainWindow, QTreeWidget, QTreeWidgetItem,
+        QVBoxLayout, QStackedWidget, QWidget,
     )
 except ImportError as error:
     raise RuntimeError(
         "The screen UI requires PySide6. Run src/requirements.py first."
     ) from error
 
-from .contracts import HandInputState, TactileState
+from .contracts import HandInputState, SettingSpec, TactileState
 from .grip_svg import read_grip_points
 from .debug import debug
 from .point_cloud_view import PointCloudPanel
@@ -65,24 +68,339 @@ class ImagePanel(QLabel):
             self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
 
-class DepthViewTabs(QTabWidget):
-    """Switch the bottom-left developer view without restarting compute."""
+def _friendly_layer_name(layer):
+    if layer.display_label:
+        return layer.display_label
+    return layer.name.rsplit(".", 1)[-1].replace("_", " ").replace("-", " ").title()
 
-    def __init__(self, initial_view="disparity", parent=None):
+
+def _trace_image(layer):
+    values = np.asarray(layer.values)
+    if layer.metadata.get("color_map") == "disparity" and values.ndim == 2:
+        max_disparity = layer.metadata.get("max_disparity")
+        if max_disparity is None:
+            max_disparity = max(float(np.nanmax(values)), 1.0)
+        image = ImageTools.disparity_color_map(values, max_disparity)
+        image[values <= 0] = (20, 20, 20)
+        return image
+    if values.ndim == 3 and values.shape[2] in (3, 4):
+        image = values[:, :, :3]
+        if image.dtype != np.uint8:
+            finite = np.isfinite(image)
+            high = float(np.nanmax(image[finite])) if finite.any() else 1.0
+            low = float(np.nanmin(image[finite])) if finite.any() else 0.0
+            image = np.clip((image - low) * 255.0 / max(high - low, 1e-6), 0, 255)
+        return np.asarray(image, dtype=np.uint8)
+    if values.ndim != 2:
+        return None
+    if values.dtype == bool:
+        return values.astype(np.uint8) * 255
+    values = values.astype(np.float64, copy=False)
+    finite = np.isfinite(values)
+    if not finite.any():
+        return np.zeros(values.shape, dtype=np.uint8)
+    low = float(values[finite].min())
+    high = float(values[finite].max())
+    return np.clip((values - low) * 255.0 / max(high - low, 1e-6), 0, 255).astype(np.uint8)
+
+
+class DebugPanel(QWidget):
+    """Live, metadata-driven browser for the latest compute trace."""
+
+    def __init__(self, initial_view="disparity", settings=None, parent=None):
         super().__init__(parent)
-        self.setObjectName("depthViews")
-        self.setDocumentMode(True)
-        self.setTabPosition(QTabWidget.TabPosition.South)
-        self.disparity = ImagePanel("Waiting for disparity map")
-        self.point_cloud = PointCloudPanel()
-        self.addTab(self.disparity, "Disparity")
-        self.addTab(self.point_cloud, "Point Cloud")
-        self.setCurrentIndex(1 if initial_view == "point-cloud" else 0)
+        self.setObjectName("debugPanel")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._snapshot = None
+        self._layers = {}
+        self._catalog = {}
+        self._tree_signature = None
+        self._selected_name = None
+        self._settings = settings
+        stored = settings.values("debug_panel") if settings else {}
+        stored_favorites = stored.get("favorites", ())
+        self._favorites = set(stored_favorites if isinstance(stored_favorites, list) else ())
+        stored_collapsed = stored.get("collapsed_groups", ())
+        self._collapsed_groups = set(
+            stored_collapsed if isinstance(stored_collapsed, list) else ()
+        )
+        self._restore_layer_name = stored.get("last_layer") or None
+        self._restore_pending = self._restore_layer_name is not None
+        stored_point_size = stored.get("point_size", PointCloudPanel._MIN_POINT_SIZE + 1.0)
+        try:
+            stored_point_size = float(stored_point_size)
+        except (TypeError, ValueError):
+            stored_point_size = 2.0
+        self._initial_display_mode = (TraceDisplayMode.POINT_CLOUD
+                                      if initial_view == "point-cloud"
+                                      else TraceDisplayMode.IMAGE)
+
+        self._tree = QTreeWidget()
+        self._tree.setObjectName("debugLayers")
+        self._tree.setHeaderHidden(True)
+        self._tree.setColumnCount(2)
+        self._tree.setIndentation(12)
+        header_view = self._tree.header()
+        header_view.setStretchLastSection(False)
+        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        self._tree.setColumnWidth(1, 22)
+        self._tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._tree.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._tree.itemClicked.connect(self._tree_clicked)
+        self._tree.itemCollapsed.connect(self._group_collapsed)
+        self._tree.itemExpanded.connect(self._group_expanded)
+
+        self._search = QLineEdit()
+        self._search.setObjectName("debugSearch")
+        self._search.setPlaceholderText("Filter layers...")
+        self._search.setClearButtonEnabled(True)
+        self._search.textChanged.connect(self._rebuild_tree)
+
+        sidebar = QWidget()
+        sidebar.setObjectName("debugSidebar")
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(6, 6, 6, 6)
+        sidebar_layout.addWidget(self._search)
+        sidebar_layout.addWidget(self._tree, 1)
+        sidebar.setMinimumWidth(220)
+        sidebar.setMaximumWidth(340)
+
+        self._title = QLabel("Waiting for trace data")
+        self._title.setObjectName("debugTitle")
+        self._title.setStyleSheet("font-size: 20px; font-weight: bold;")
+        self._stats = QLabel("")
+        self._stats.setObjectName("debugStats")
+        header = QHBoxLayout()
+        header.addWidget(self._title)
+        header.addWidget(self._stats, 1)
+
+        self._stack = QStackedWidget()
+        self._image = ImagePanel("Waiting for image layer")
+        self._point_cloud = PointCloudPanel(point_size=stored_point_size)
+        self._info = QLabel("Select a layer")
+        self._info.setObjectName("debugInfo")
+        self._info.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self._info.setWordWrap(True)
+        self._info.setMargin(16)
+        self._stack.addWidget(self._image)
+        self._stack.addWidget(self._point_cloud)
+        self._stack.addWidget(self._info)
+
+        content = QVBoxLayout()
+        content.setContentsMargins(6, 6, 6, 6)
+        content.addLayout(header)
+        content.addWidget(self._stack, 1)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(sidebar)
+        layout.addLayout(content, 1)
+
+    def focus_panel(self):
+        """Give the panel focus without putting the cursor in the filter."""
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def set_snapshot(self, snapshot):
-        """Update both tabs so switching views always shows the latest frame."""
-        self.disparity.set_image(ImageTools.depth_image(snapshot.result))
-        self.point_cloud.set_result(snapshot.result, snapshot.floor)
+        self._snapshot = snapshot
+        trace = snapshot.trace
+        self._layers = {} if trace is None else dict(trace.layers)
+        for name, layer in self._layers.items():
+            self._catalog[name] = layer
+        if (self._restore_pending and self._restore_layer_name in self._catalog):
+            self._selected_name = self._restore_layer_name
+            self._restore_pending = False
+        signature = tuple(
+            (layer.name, layer.display_group, layer.display_label, layer.display_mode)
+            for layer in self._catalog.values()
+        )
+        if signature != self._tree_signature:
+            self._tree_signature = signature
+            self._rebuild_tree()
+        self._render_selected()
+
+    def _rebuild_tree(self):
+        current = self._selected_name
+        self._tree.blockSignals(True)
+        self._tree.clear()
+        query = self._search.text().strip().lower()
+        visible = [layer for layer in self._catalog.values()
+                   if not query or query in layer.name.lower()
+                   or query in _friendly_layer_name(layer).lower()
+                   or query in layer.stage.lower()]
+        groups = {}
+        for layer in visible:
+            groups.setdefault(layer.display_group or layer.stage, []).append(layer)
+
+        if self._favorites:
+            favorite_root = QTreeWidgetItem(self._tree, ["Favorites", ""])
+            favorite_root.setData(0, Qt.ItemDataRole.UserRole, "__favorites__")
+            favorite_root.setExpanded("__favorites__" not in self._collapsed_groups)
+            for layer in visible:
+                if layer.name in self._favorites:
+                    self._add_layer_item(favorite_root, layer, layer.name in self._layers)
+
+        for group_name in sorted(groups):
+            root = QTreeWidgetItem(self._tree, [group_name.title(), ""])
+            root.setData(0, Qt.ItemDataRole.UserRole, group_name)
+            root.setExpanded(group_name not in self._collapsed_groups)
+            for layer in sorted(groups[group_name], key=lambda item: item.name):
+                self._add_layer_item(root, layer, layer.name in self._layers)
+
+        if current:
+            self._select_tree_name(current)
+        self._tree.blockSignals(False)
+
+    def _save_collapsed_groups(self):
+        if self._settings is not None:
+            self._settings.set(
+                "debug_panel", "collapsed_groups", sorted(self._collapsed_groups)
+            )
+            self._settings.save()
+
+    def _group_collapsed(self, item):
+        if item.parent() is None:
+            key = item.data(0, Qt.ItemDataRole.UserRole)
+            if key:
+                self._collapsed_groups.add(str(key))
+                self._save_collapsed_groups()
+
+    def _group_expanded(self, item):
+        if item.parent() is None:
+            key = item.data(0, Qt.ItemDataRole.UserRole)
+            if key:
+                self._collapsed_groups.discard(str(key))
+                self._save_collapsed_groups()
+
+    def _add_layer_item(self, parent, layer, available):
+        label = _friendly_layer_name(layer)
+        if not available:
+            label += " (unavailable)"
+        item = QTreeWidgetItem(parent, [label, "★"])
+        item.setData(0, Qt.ItemDataRole.UserRole, layer.name)
+        item.setToolTip(0, layer.name)
+        item.setToolTip(1, "Toggle favorite")
+        item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
+        item.setForeground(
+            1, QColor("#f2c94c" if layer.name in self._favorites else "#c8ced0")
+        )
+        if not available:
+            item.setForeground(0, QColor("#6e7a7d"))
+
+    def _select_tree_name(self, name):
+        for index in range(self._tree.topLevelItemCount()):
+            root = self._tree.topLevelItem(index)
+            for child_index in range(root.childCount()):
+                child = root.child(child_index)
+                if child.data(0, Qt.ItemDataRole.UserRole) == name:
+                    self._tree.setCurrentItem(child)
+                    return
+
+    def _tree_clicked(self, item, column):
+        if item.parent() is None:
+            # Make the whole group row behave like its caret.
+            item.setExpanded(not item.isExpanded())
+            self._tree.clearSelection()
+            self._tree.setCurrentItem(None)
+            if self._selected_name:
+                self._select_tree_name(self._selected_name)
+            return
+        name = item.data(0, Qt.ItemDataRole.UserRole)
+        if not name:
+            return
+        if column == 1:
+            if name in self._favorites:
+                self._favorites.remove(name)
+            else:
+                self._favorites.add(name)
+            if self._settings is not None:
+                self._settings.set("debug_panel", "favorites", sorted(self._favorites))
+                self._settings.save()
+            self._rebuild_tree()
+            return
+        self._selected_name = name
+        self._restore_pending = False
+        if self._settings is not None:
+            self._settings.set("debug_panel", "last_layer", name)
+            self._settings.save()
+        self._render_selected()
+
+    def adjust_point_size(self, delta):
+        size = self._point_cloud.adjust_point_size(delta)
+        if self._settings is not None:
+            self._settings.set("debug_panel", "point_size", size)
+            self._settings.save()
+        return size
+
+    def _render_selected(self):
+        if not self._catalog:
+            self._title.setText("Tracing unavailable")
+            self._stats.setText("Start the screen with a trace-enabled runtime")
+            self._info.setText("No compute trace is present in this snapshot.")
+            self._stack.setCurrentWidget(self._info)
+            return
+        if self._selected_name is None:
+            preferred = [layer for layer in self._catalog.values()
+                         if layer.display_mode == self._initial_display_mode]
+            self._selected_name = (preferred[0].name if preferred
+                                   else next(iter(self._catalog)))
+        layer = self._layers.get(self._selected_name)
+        if layer is None:
+            layer = self._catalog.get(self._selected_name)
+            if layer is None:
+                # A tree row is not a layer row. Keep rendering robust if a
+                # stale selection arrives during a catalog rebuild.
+                self._selected_name = None
+                self._render_selected()
+                return
+            self._title.setText(self._selected_name.rsplit(".", 1)[-1].replace("_", " ").title())
+            self._stats.setText("Not present in the current frame")
+            self._info.setText(
+                f"The selected layer <b>{self._selected_name}</b> was not recorded "
+                "for the latest frame. It will return automatically when available."
+            )
+            self._stack.setCurrentWidget(self._info)
+            return
+        self._title.setText(_friendly_layer_name(layer))
+        self._stats.setText(self._layer_stats(layer))
+        if layer.display_mode == TraceDisplayMode.IMAGE:
+            image = _trace_image(layer)
+            self._image.set_image(image)
+            self._stack.setCurrentWidget(self._image)
+        elif layer.display_mode == TraceDisplayMode.POINT_CLOUD:
+            self._point_cloud.set_trace_layer(layer)
+            self._stack.setCurrentWidget(self._point_cloud)
+        else:
+            self._info.setText(self._layer_details(layer))
+            self._stack.setCurrentWidget(self._info)
+
+    @staticmethod
+    def _layer_stats(layer):
+        values = np.asarray(layer.values)
+        stats = [f"{values.shape}"]
+        if values.size and np.issubdtype(values.dtype, np.number):
+            finite = values[np.isfinite(values)] if np.issubdtype(values.dtype, np.floating) else values
+            if finite.size:
+                stats.extend([f"min {finite.min():.3g}", f"max {finite.max():.3g}"])
+        if layer.coordinate_frame:
+            stats.append(layer.coordinate_frame)
+        if layer.accepted is not None:
+            stats.append(f"accepted {int(np.count_nonzero(layer.accepted))}/{len(layer.accepted)}")
+        return "  |  ".join(stats)
+
+    @staticmethod
+    def _layer_details(layer):
+        values = np.asarray(layer.values)
+        lines = [f"<h3>{_friendly_layer_name(layer)}</h3>",
+                 f"<p><b>Name:</b> {layer.name}</p>",
+                 f"<p><b>Stage:</b> {layer.stage}</p>",
+                 f"<p><b>Shape:</b> {values.shape} &nbsp; <b>Type:</b> {values.dtype}</p>",
+                 f"<p><b>Mode:</b> {layer.display_mode.value if layer.display_mode else 'info only'}</p>"]
+        if layer.coordinate_frame:
+            lines.append(f"<p><b>Coordinate frame:</b> {layer.coordinate_frame}</p>")
+        if layer.metadata:
+            lines.append(f"<p><b>Metadata:</b> {layer.metadata}</p>")
+        return "".join(lines)
 
 
 class TactilePreview(QWidget):
@@ -176,10 +494,19 @@ class ScreenShell(QMainWindow):
         self.header.setMargin(12)
         self.tactile = TactilePreview(svg_path)
         self.info = InfoPanel()
-        self.depth_views = DepthViewTabs(depth_view)
+        controller.settings.register_scope(
+            "debug_panel",
+            (
+                SettingSpec("favorites", "Debug layer favorites", "json", []),
+                SettingSpec("point_size", "Point-cloud point size", "float", 2.0),
+                SettingSpec("last_layer", "Last debug layer", "string", ""),
+                SettingSpec("collapsed_groups", "Collapsed debug groups", "json", []),
+            ),
+        )
+        self.depth_views = DebugPanel(depth_view, settings=controller.settings)
         # Keep the old attribute available to small integrations that used the
         # disparity panel directly before the tabs were introduced.
-        self.disparity = self.depth_views.disparity
+        self.disparity = self.depth_views._image
         self.lens_view = ImagePanel("Waiting for lens view")
         self.footer = StatsPanel()
         layout.addWidget(self.header, 0, 0, 1, 2)
@@ -197,16 +524,29 @@ class ScreenShell(QMainWindow):
             "QLabel#panel, QWidget#panel { background: #20282b; border: 1px solid #506064; }"
             "QLabel#header { background: #263b40; font-size: 20px; }"
             "QLabel#footer { background: #263b40; color: #b9d0d0; }"
-            "QTabWidget#depthViews { background: #20282b; }"
-            "QTabWidget#depthViews::pane { border: 1px solid #506064; }"
-            "QTabWidget#depthViews QTabBar::tab { background: #263b40; color: #b9d0d0; "
-            "padding: 8px 28px; border: 1px solid #506064; }"
-            "QTabWidget#depthViews QTabBar::tab:selected { background: #20d8d1; color: #101416; }"
+            "QWidget#debugPanel { background: #20282b; border: 1px solid #506064; }"
+            "QWidget#debugSidebar { background: #171d1f; border-right: 1px solid #506064; }"
+            "QTreeWidget#debugLayers { background: #171d1f; color: #d8e5e5; border: 0; font-size: 14px; outline: none; }"
+            "QTreeWidget#debugLayers::item { font-size: 14px; border: 0; outline: none; }"
+            "QTreeWidget#debugLayers::item:focus { border: 0; outline: none; }"
+            "QTreeWidget#debugLayers::item:selected { background: #1679c9; color: white; }"
+            "QLineEdit#debugSearch { background: #20282b; color: #eef3f3; border: 1px solid #506064; padding: 6px; font-size: 14px; }"
+            "QLabel#debugStats { color: #b9d0d0; }"
             "QLabel#pointCloudHint, QLabel#pointCloudCount { color: #b9d0d0; }"
         )
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
         self.timer.start(30)
+        QTimer.singleShot(0, self.depth_views.focus_panel)
+        for sequence, delta in (("[", -1.0), ("-", -1.0),
+                                ("]", 1.0), ("=", 1.0), ("+", 1.0)):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(lambda delta=delta: self._adjust_point_size(delta))
+
+    def _adjust_point_size(self, delta):
+        size = self.depth_views.adjust_point_size(delta)
+        debug("ui_point_size size=%s", size)
 
     def keyPressEvent(self, event):
         key = event.key()
@@ -221,6 +561,12 @@ class ScreenShell(QMainWindow):
         elif key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
             debug("ui_key_press key=%s button_down=True", key)
             self.hand_input.set_state(button_down=True, button_pressed=True)
+        elif key in (Qt.Key_BracketLeft, Qt.Key_Minus):
+            size = self.depth_views.adjust_point_size(-1.0)
+            debug("ui_key_press point_size=%s", size)
+        elif key in (Qt.Key_BracketRight, Qt.Key_Equal, Qt.Key_Plus):
+            size = self.depth_views.adjust_point_size(1.0)
+            debug("ui_key_press point_size=%s", size)
         else:
             super().keyPressEvent(event)
 

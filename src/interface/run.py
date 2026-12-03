@@ -52,6 +52,8 @@ def main(argv=None):
     config = load_config()
     if args.recording:
         config["camera"]["recording"] = recording_by_name(args.recording)
+    if recording_by_name(config["camera"]["recording"]).stem.endswith("-flp"):
+        config["camera"]["rotate_180"] = True
     from PySide6.QtWidgets import QApplication as QtApplication
     application = QtApplication(sys.argv)
 

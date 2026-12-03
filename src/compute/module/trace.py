@@ -6,7 +6,7 @@ the intermediate arrays, masks, and decisions that produced those values.
 """
 
 from dataclasses import dataclass, field
-from enum import IntFlag
+from enum import Enum, IntFlag
 from typing import Any
 
 import numpy as np
@@ -37,6 +37,14 @@ class RejectionReason(IntFlag):
     DISPLAY_ONLY = 1 << 18
 
 
+class TraceDisplayMode(str, Enum):
+    """A presentation explicitly supported by a trace layer."""
+
+    IMAGE = "image"
+    POINT_CLOUD = "point-cloud"
+    INFO = "info"
+
+
 @dataclass(frozen=True)
 class TraceLayer:
     """One named immutable diagnostic value."""
@@ -48,7 +56,12 @@ class TraceLayer:
     rejection_reason: np.ndarray | None = None
     coordinate_frame: str | None = None
     source_indices: np.ndarray | None = None
+    color_values: np.ndarray | None = None
+    color_max: float | None = None
     metadata: dict = field(default_factory=dict)
+    display_mode: TraceDisplayMode | None = None
+    display_label: str | None = None
+    display_group: str | None = None
 
 
 class ComputeTrace:
@@ -69,14 +82,18 @@ class ComputeTrace:
     def names(self):
         return tuple(self.layers)
 
-    def record(self, name, values, *, stage=None, accepted=None,
+    def record(self, name, values, *, display_mode, stage=None, accepted=None,
                rejection_reason=None, coordinate_frame=None,
-               source_indices=None, metadata=None):
+               source_indices=None, color_values=None, color_max=None,
+               metadata=None, display_label=None,
+               display_group=None):
         """Record one layer, returning it, or do nothing when disabled."""
         if not self.enabled:
             return None
         if name in self.layers:
             raise ValueError(f"trace layer already exists: {name}")
+
+        mode = None if display_mode is None else TraceDisplayMode(display_mode)
 
         def freeze(value):
             if value is None:
@@ -95,7 +112,12 @@ class ComputeTrace:
             rejection_reason=freeze(rejection_reason),
             coordinate_frame=coordinate_frame,
             source_indices=freeze(source_indices),
+            color_values=freeze(color_values),
+            color_max=None if color_max is None else float(color_max),
             metadata=dict(metadata or {}),
+            display_mode=mode,
+            display_label=display_label,
+            display_group=display_group or stage or name.split(".", 1)[0],
         )
         self.layers[name] = layer
         return layer

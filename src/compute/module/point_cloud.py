@@ -28,7 +28,7 @@ class PointCloud:
         candidate_mask = ((result.disparity > 0) &
                           (result.confidence >= min_confidence))
         if trace is not None and trace.enabled:
-            trace.record("cloud.candidate_mask", candidate_mask, stage="cloud",
+            trace.record("cloud.candidate_mask", candidate_mask, display_mode="image", stage="cloud",
                          coordinate_frame="image",
                          metadata={"min_confidence": int(min_confidence)})
         rows, cols = np.nonzero(candidate_mask)
@@ -45,7 +45,7 @@ class PointCloud:
         forward = np.isfinite(points).all(axis=1) & (points[:, 2] > 0)
         reasons[valid & ~forward] |= int(RejectionReason.NONFINITE_REPROJECTION)
         if trace is not None and trace.enabled:
-            trace.record("cloud.points", points, stage="cloud", accepted=forward,
+            trace.record("cloud.points", points, display_mode="point-cloud", stage="cloud", accepted=forward,
                          rejection_reason=reasons,
                          source_indices=np.column_stack((rows, cols)),
                          coordinate_frame="camera")
@@ -70,7 +70,7 @@ class PointCloud:
         cells = np.floor(self.points / voxel_size).astype(np.int64)
         _, inverse, counts = np.unique(cells, axis=0, return_inverse=True, return_counts=True)
         if trace is not None and trace.enabled:
-            trace.record("cloud.voxel_cells", cells, stage="cloud",
+            trace.record("cloud.voxel_cells", cells, display_mode="info", stage="cloud",
                          accepted=np.ones(len(cells), bool),
                          rejection_reason=np.full(len(cells),
                                                   int(RejectionReason.VOXEL_DOWNSAMPLED),
@@ -79,7 +79,7 @@ class PointCloud:
                          coordinate_frame="voxel",
                          metadata={"voxel_size": float(voxel_size),
                                    "voxel_count": int(len(counts))})
-            trace.record("cloud.voxel_inverse", inverse, stage="cloud",
+            trace.record("cloud.voxel_inverse", inverse, display_mode="info", stage="cloud",
                          coordinate_frame="voxel")
         points = np.stack([np.bincount(inverse, self.points[:, axis]) / counts
                            for axis in range(3)], axis=1).astype(np.float32)
@@ -91,7 +91,7 @@ class PointCloud:
         if self.confidence is not None:
             confidence = np.rint(np.bincount(inverse, self.confidence) / counts).astype(np.uint8)
         if trace is not None and trace.enabled:
-            trace.record("cloud.downsampled_points", points, stage="cloud",
+            trace.record("cloud.downsampled_points", points, display_mode="point-cloud", stage="cloud",
                          accepted=np.ones(len(points), bool),
                          coordinate_frame="camera",
                          metadata={"voxel_size": float(voxel_size),

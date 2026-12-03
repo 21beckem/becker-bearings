@@ -36,7 +36,7 @@ class GroundPlaneEstimator:
         near = points[np.abs(points @ self._normal + self._height) <=
                       s["floor_prior_band_m"]].astype(np.float64)
         if trace is not None and trace.enabled:
-            trace.record("floor.prior.band_points", near, stage="floor",
+            trace.record("floor.prior.band_points", near, display_mode="point-cloud", stage="floor",
                          coordinate_frame="camera")
         if len(near) < s["floor_prior_min_inliers"]:
             return None
@@ -56,7 +56,7 @@ class GroundPlaneEstimator:
             return None
         support = points[inlier]
         if trace is not None and trace.enabled:
-            trace.record("floor.prior.inliers", support, stage="floor",
+            trace.record("floor.prior.inliers", support, display_mode="point-cloud", stage="floor",
                          accepted=np.ones(len(support), bool),
                          rejection_reason=np.zeros(len(support), np.uint32),
                          coordinate_frame="camera")
@@ -78,7 +78,7 @@ class GroundPlaneEstimator:
             indices = self._rng.choice(len(points), s["floor_ransac_samples"], replace=False)
             points = points[indices]
         if trace is not None and trace.enabled:
-            trace.record("floor.ransac.points", points, stage="floor",
+            trace.record("floor.ransac.points", points, display_mode="point-cloud", stage="floor",
                          coordinate_frame="camera")
         guided = self._estimate_from_prior(points, trace=trace)
         triplets = self._rng.integers(0, len(points), (s["floor_iterations"], 3))
@@ -107,7 +107,7 @@ class GroundPlaneEstimator:
         inliers = distance[:, best] <= s["floor_inlier_m"]
         count = int(np.count_nonzero(inliers))
         if trace is not None and trace.enabled:
-            trace.record("floor.ransac.inliers", points[inliers], stage="floor",
+            trace.record("floor.ransac.inliers", points[inliers], display_mode="point-cloud", stage="floor",
                          accepted=np.ones(count, bool),
                          rejection_reason=np.zeros(count, np.uint32),
                          coordinate_frame="camera",
@@ -127,7 +127,7 @@ class GroundPlaneEstimator:
         refined_count = int(np.count_nonzero(np.abs(points @ normal + height) <= s["floor_inlier_m"]))
         if trace is not None and trace.enabled:
             refined = points[np.abs(points @ normal + height) <= s["floor_inlier_m"]]
-            trace.record("floor.refined.inliers", refined, stage="floor",
+            trace.record("floor.refined.inliers", refined, display_mode="point-cloud", stage="floor",
                          accepted=np.ones(len(refined), bool),
                          rejection_reason=np.zeros(len(refined), np.uint32),
                          coordinate_frame="camera",
@@ -160,7 +160,7 @@ class GroundPlaneEstimator:
         if trace is not None and trace.enabled:
             estimate_values = (np.array([*self._normal, self._height], np.float64)
                                if usable else np.full(4, np.nan, np.float64))
-            trace.record("floor.estimate", estimate_values, stage="floor",
+            trace.record("floor.estimate", estimate_values, display_mode="info", stage="floor",
                          coordinate_frame="camera",
                          metadata={"fresh": bool(fresh), "usable": bool(usable),
                                    "stale_s": float(stale_s),

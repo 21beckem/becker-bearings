@@ -396,7 +396,7 @@ class PoseTracker:
             trace.record(
                 "tracking.depth_mask",
                 (result.confidence == 2) & (result.disparity > 0),
-                stage="tracking", coordinate_frame="image")
+                display_mode="image", stage="tracking", coordinate_frame="image")
         floor_bridge = False
         if floor.usable:
             self._last_usable_floor = floor
@@ -498,7 +498,7 @@ class PoseTracker:
         trace.record(
             "tracking.pose",
             np.array([self.pose.x_m, self.pose.z_m, self.pose.yaw_rad], np.float64),
-            stage="tracking", accepted=np.array([self.tracking_ok], bool),
+            display_mode="info", stage="tracking", accepted=np.array([self.tracking_ok], bool),
             rejection_reason=np.array([
                 0 if self.tracking_ok else int(RejectionReason.TRACKING_REJECTED)
             ], np.uint32), coordinate_frame="world_xz",

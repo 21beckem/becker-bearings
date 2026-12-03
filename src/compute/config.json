@@ -8,7 +8,7 @@
     "width": 1280,
     "height": 480,
     "rotate_180": false,
-    "recording": "apartment-1",
+    "recording": "apartment-1-flp",
     "right_eye_delay_frames": 0
   },
   "images": {
@@ -76,7 +76,7 @@
     "danger_ttl_s": 2.5,
     "persistence_frames": 5,
     "persistence_required": 3,
-    "obstacle_edge_full_confidence_fraction": 0.60,
+    "obstacle_edge_full_confidence_fraction": 0.0,
     "obstacle_edge_min_confidence": 0.60,
     "obstacle_floor_conflict_evidence": 1.0,
     "floor_evidence_per_frame": 1.0,

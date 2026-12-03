@@ -76,7 +76,7 @@ the uncommon tuning switches, diagnostics, and alternate cloud renders have been
 
 To capture a stereo recording, run `python -m module.recorded_camera_feed -o <name>`
 from the `binocular/cloud-scan` directory. The existing default clip is at
-`cloud-scan/recordings/apartment-1.avi`. The live preview shows the whole stereo frame;
+`cloud-scan/recordings/apartment-1-flp.avi`. The live preview shows the whole stereo frame;
 press Esc in that window to stop and save the recording. The window's existing Q and
 close-button controls also stop it. To replay it in
 another script, replace `from module.camera_feed import CameraFeed` with
@@ -250,8 +250,11 @@ points = snapshot.trace.get("obstacles.points.camera")
 ```
 
 Trace layers are read-only copies. Point layers retain source row/column indices and
-use `RejectionReason` bitmasks where available. The trace is intended for a future
-debug viewer; enabling it is not required for normal compute runs.
+use `RejectionReason` bitmasks where available. Every recorded layer also declares
+its supported presentation mode (`image`, `point-cloud`, or `info`) at the
+`trace.record()` call, so debug viewers do not need to infer compatibility from
+array shapes. Each layer has exactly one presentation mode. `ComputeRuntime` enables tracing by default; callers that need the
+lower-overhead path can pass `trace_enabled=False`.
 
 ## Optional image and cloud exports
 

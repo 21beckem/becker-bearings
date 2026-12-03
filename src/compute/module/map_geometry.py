@@ -32,14 +32,14 @@ def sample_points(result, stride, min_range_m, max_range_m, row_start=0,
     if trace is not None and trace.enabled:
         sampled_mask = np.zeros(result.disparity.shape, bool)
         sampled_mask[row_start::stride, ::stride] = mask
-        trace.record(f"{trace_name}.sample_mask", sampled_mask, stage="points",
+        trace.record(f"{trace_name}.sample_mask", sampled_mask, display_mode="image", stage="points",
                      coordinate_frame="image")
     rows, cols = np.nonzero(mask)
     rows = row_start + rows * stride
     cols = cols * stride
     if rows.size == 0:
         if trace is not None and trace.enabled:
-            trace.record(f"{trace_name}.points", np.empty((0, 3), np.float32),
+            trace.record(f"{trace_name}.points", np.empty((0, 3), np.float32), display_mode="point-cloud",
                          stage="points", accepted=np.empty(0, bool),
                          rejection_reason=np.empty(0, np.uint32),
                          source_indices=np.empty((0, 2), np.int32),
@@ -64,7 +64,7 @@ def sample_points(result, stride, min_range_m, max_range_m, row_start=0,
     valid &= in_range
     if trace is not None and trace.enabled:
         trace.record(
-            f"{trace_name}.points", p_cam.astype(np.float32), stage="points",
+            f"{trace_name}.points", p_cam.astype(np.float32), display_mode="point-cloud", stage="points",
             accepted=valid, rejection_reason=reasons,
             source_indices=np.column_stack((rows, cols)),
             coordinate_frame="camera",

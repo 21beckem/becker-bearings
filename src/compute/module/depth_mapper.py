@@ -76,8 +76,12 @@ class DepthMapper:
         if left.shape[:2] != right.shape[:2]:
             raise ValueError("Left and right frames must have the same size")
         if trace is not None and trace.enabled:
-            trace.record("depth.input.left", left, stage="depth", coordinate_frame="image")
-            trace.record("depth.input.right", right, stage="depth", coordinate_frame="image")
+            trace.record("depth.input.left", left, display_mode="image", stage="depth",
+                         display_label="Raw Left", display_group="camera",
+                         coordinate_frame="image")
+            trace.record("depth.input.right", right, display_mode="image", stage="depth",
+                         display_label="Raw Right", display_group="camera",
+                         coordinate_frame="image")
         if self._rectifier is not None:
             left, right = self._rectifier.rectify(left, right)
         else:
@@ -90,8 +94,12 @@ class DepthMapper:
             left = cv2.resize(left, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_AREA)
             right = cv2.resize(right, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_AREA)
         if trace is not None and trace.enabled:
-            trace.record("depth.preprocessed.left", left, stage="depth", coordinate_frame="image")
-            trace.record("depth.preprocessed.right", right, stage="depth", coordinate_frame="image")
+            trace.record("depth.preprocessed.left", left, display_mode="image", stage="depth",
+                         display_label="Processed Left", display_group="camera",
+                         coordinate_frame="image")
+            trace.record("depth.preprocessed.right", right, display_mode="image", stage="depth",
+                         display_label="Processed Right", display_group="camera",
+                         coordinate_frame="image")
         # Recover the columns SGBM would otherwise leave empty on the left.
         pad = self.max_disparity
         padded_left = cv2.copyMakeBorder(left, 0, 0, pad, 0, cv2.BORDER_REPLICATE)
@@ -101,8 +109,10 @@ class DepthMapper:
         reasons = np.zeros(disparity.shape, np.uint32)
         reasons[disparity <= 0] |= int(RejectionReason.INVALID_MATCH)
         if trace is not None and trace.enabled:
-            trace.record("depth.disparity.raw", raw_disparity, stage="depth",
-                         coordinate_frame="image")
+            trace.record("depth.disparity.raw", raw_disparity, display_mode="image", stage="depth",
+                         coordinate_frame="image",
+                         metadata={"color_map": "disparity",
+                                   "max_disparity": self.max_disparity})
         disparity[disparity < self._min_disparity] = 0
         below_min = (raw_disparity > 0) & (raw_disparity < self._min_disparity)
         reasons[below_min] |= int(RejectionReason.BELOW_MIN_DISPARITY)
@@ -123,13 +133,15 @@ class DepthMapper:
         weak = (disparity > 0) & (texture < self._texture_min)
         reasons[weak] |= int(RejectionReason.LOW_TEXTURE)
         if trace is not None and trace.enabled:
-            trace.record("depth.texture", texture, stage="depth", coordinate_frame="image")
-            trace.record("depth.confidence", confidence, stage="depth",
+            trace.record("depth.texture", texture, display_mode="image", stage="depth", coordinate_frame="image")
+            trace.record("depth.confidence", confidence, display_mode="image", stage="depth",
                          accepted=confidence > 0, rejection_reason=reasons,
                          coordinate_frame="image")
-            trace.record("depth.disparity.final", disparity, stage="depth",
+            trace.record("depth.disparity.final", disparity, display_mode="image", stage="depth",
                          accepted=disparity > 0, rejection_reason=reasons,
-                         coordinate_frame="image")
-            trace.record("depth.rejection_reason", reasons, stage="depth",
+                         coordinate_frame="image",
+                         metadata={"color_map": "disparity",
+                                   "max_disparity": self.max_disparity})
+            trace.record("depth.rejection_reason", reasons, display_mode="image", stage="depth",
                          coordinate_frame="image")
         return DepthResult(disparity, confidence, left, self.Q, self.max_disparity)

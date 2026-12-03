@@ -1,8 +1,8 @@
 """Interactive 3D point-cloud view used by the developer screen."""
 
-import cv2
 import numpy as np
 
+from compute.module.image_tools import ImageTools
 from compute.module.point_cloud import PointCloud
 from compute.module.map_geometry import camera_to_gravity
 
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -20,10 +21,15 @@ class PointCloudPanel(QWidget):
     """Render the latest depth result while keeping the user's camera view."""
 
     _MAX_POINTS = 100_000
+    _MIN_POINT_SIZE = 1.0
+    _MAX_POINT_SIZE = 12.0
+    _POINT_SIZE_STEP = 1.0
 
-    def __init__(self, parent=None):
+    def __init__(self, point_size=2.0, parent=None):
         super().__init__(parent)
         self.setObjectName("panel")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setMinimumSize(0, 0)
         self._pg = None
         self._view = None
         self._scatter = None
@@ -32,6 +38,8 @@ class PointCloudPanel(QWidget):
         self._fit_pending = False
         self._rotation_grav_cam = None
         self._camera_height_m = None
+        self._point_size = self._clamp_point_size(point_size)
+        self._hint_suffix = "floor alignment pending"
         self._base_hint = "Left-drag: orbit  |  Ctrl+Left-drag: pan  |  Wheel: zoom"
 
         layout = QVBoxLayout(self)
@@ -39,8 +47,9 @@ class PointCloudPanel(QWidget):
         layout.setSpacing(4)
 
         controls = QHBoxLayout()
-        self._hint = QLabel(self._base_hint + "  |  floor alignment pending")
+        self._hint = QLabel(self._hint_text("floor alignment pending"))
         self._hint.setObjectName("pointCloudHint")
+        self._hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._hint.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         controls.addWidget(self._hint, 1)
         self._count = QLabel("0 points")
@@ -64,6 +73,8 @@ class PointCloudPanel(QWidget):
 
         self._pg = pg
         self._view = gl.GLViewWidget(self)
+        self._view.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self._view.setMinimumSize(0, 0)
         self._view.setBackgroundColor("#101416")
         self._view.setCameraPosition(distance=1.0, elevation=-89.0, azimuth=90)
         layout.addWidget(self._view, 1)
@@ -79,8 +90,13 @@ class PointCloudPanel(QWidget):
         self._scatter = gl.GLScatterPlotItem(
             pos=np.zeros((0, 3), dtype=np.float32),
             color=np.zeros((0, 4), dtype=np.float32),
-            size=2.0,
+            size=self._point_size,
             pxMode=True,
+            # The pyqtgraph default is additive blending, which makes dense
+            # clouds brighten as point sprites overlap or grow. Point colors
+            # are already opaque, so depth-tested opaque rendering preserves
+            # their palette at every point size and zoom level.
+            glOptions="opaque",
         )
         self._view.addItem(self._scatter)
 
@@ -97,7 +113,8 @@ class PointCloudPanel(QWidget):
             if rotation.shape == (3, 3) and np.isfinite(rotation).all() and np.isfinite(height):
                 self._rotation_grav_cam = rotation
                 self._camera_height_m = height
-                self._hint.setText(self._base_hint + "  |  gravity-aligned floor")
+                self._hint_suffix = "gravity-aligned floor"
+                self._hint.setText(self._hint_text(self._hint_suffix))
                 if not had_alignment:
                     self._fit_pending = True
 
@@ -141,6 +158,100 @@ class PointCloudPanel(QWidget):
             self._fit_pending = False
             self._fit(display_points)
 
+    def set_trace_layer(self, layer):
+        """Display an explicitly-declared trace point layer."""
+        if self._scatter is None:
+            return
+        values = np.asarray(layer.values)
+        if values.ndim != 2 or values.shape[1] < 3:
+            self._clear_points("Layer is not an Nx3 point cloud")
+            return
+        points = np.asarray(values[:, :3], dtype=np.float32)
+        rejection_reason = layer.rejection_reason
+        accepted = layer.accepted
+        if accepted is not None and len(accepted) == len(points):
+            keep = np.asarray(accepted, dtype=bool)
+            points = points[keep]
+            if rejection_reason is not None and len(rejection_reason) == len(keep):
+                rejection_reason = np.asarray(rejection_reason)[keep]
+        points = self._trace_display_points(points, layer.coordinate_frame)
+        if len(points) > self._MAX_POINTS:
+            indices = np.linspace(0, len(points) - 1, self._MAX_POINTS, dtype=np.int64)
+            points = points[indices]
+            if rejection_reason is not None and len(rejection_reason) >= len(indices):
+                rejection_reason = np.asarray(rejection_reason)[indices]
+        if len(points) == 0:
+            self._clear_points("0 points")
+            return
+        colors = self._trace_colors(points, rejection_reason)
+        self._scatter.setData(pos=points, color=colors)
+        self._last_points = points
+        frame = getattr(layer, "coordinate_frame", None) or "unspecified frame"
+        self._hint_suffix = frame
+        self._hint.setText(self._hint_text(self._hint_suffix))
+        self._count.setText(f"{len(points):,} points")
+        if self._first_frame:
+            self._first_frame = False
+            self._fit(points)
+
+    @classmethod
+    def _clamp_point_size(cls, size):
+        return max(cls._MIN_POINT_SIZE, min(cls._MAX_POINT_SIZE, float(size)))
+
+    def _hint_text(self, suffix):
+        return (f"{self._base_hint}  |  Points: [ decrease / ] increase "
+                f"({self._point_size:g}px)  |  {suffix}")
+
+    @property
+    def point_size(self):
+        return self._point_size
+
+    def set_point_size(self, size):
+        """Set the rendered point size in screen pixels."""
+        self._point_size = self._clamp_point_size(size)
+        if self._scatter is not None:
+            self._scatter.setData(size=self._point_size)
+        self._hint.setText(self._hint_text(self._hint_suffix))
+        return self._point_size
+
+    def adjust_point_size(self, delta):
+        return self.set_point_size(self._point_size + float(delta))
+
+    @staticmethod
+    def _trace_display_points(points, coordinate_frame):
+        """Convert declared trace coordinates to the viewer's X/right, Y/up, Z/forward axes."""
+        points = np.array(points, dtype=np.float32, copy=True)
+        if coordinate_frame == "camera":
+            # OpenCV camera coordinates use Y down; the 3D viewer uses Y up.
+            points[:, 1] *= -1.0
+        elif coordinate_frame == "world_xz":
+            # ObstacleMap records (world X, world Z, height), while the viewer
+            # expects (X, height, forward Z).
+            points = points[:, (0, 2, 1)]
+        return points
+
+    def _clear_points(self, message):
+        self._scatter.setData(
+            pos=np.zeros((0, 3), dtype=np.float32),
+            color=np.zeros((0, 4), dtype=np.float32),
+        )
+        self._last_points = None
+        self._count.setText(message)
+
+    @staticmethod
+    def _trace_colors(points, rejection_reason=None):
+        values = np.asarray(points[:, 2], dtype=np.float32)
+        finite = np.isfinite(values)
+        if not finite.any():
+            rgb = np.full((len(points), 3), 0.6, dtype=np.float32)
+        else:
+            bgr = ImageTools.distance_color_map(values.reshape(-1, 1))[:, 0]
+            rgb = bgr[:, ::-1].astype(np.float32) / 255.0
+        if rejection_reason is not None and len(rejection_reason) == len(points):
+            rejected = np.asarray(rejection_reason) != 0
+            rgb[rejected] *= 0.45
+        return np.column_stack((rgb, np.ones(len(rgb), dtype=np.float32)))
+
     @staticmethod
     def _colors(result, disparity, confidence, intensity):
         """Use the disparity palette, with weak matches dimmed like the 2D view."""
@@ -148,10 +259,9 @@ class PointCloudPanel(QWidget):
             gray = np.asarray(intensity, dtype=np.uint8)
             rgb = np.repeat(gray[:, None], 3, axis=1).astype(np.float32) / 255.0
         else:
-            values = np.clip(
-                disparity * (255.0 / result.max_disparity), 0, 255
-            ).astype(np.uint8)
-            bgr = cv2.applyColorMap(values.reshape(-1, 1), cv2.COLORMAP_TURBO)[:, 0]
+            bgr = ImageTools.disparity_color_map(
+                disparity.reshape(-1, 1), result.max_disparity
+            )[:, 0]
             rgb = bgr[:, ::-1].astype(np.float32) / 255.0
             if confidence is not None:
                 weak = confidence == 1

@@ -26,9 +26,16 @@ def recording_by_name(name: str) -> Path:
         return name
     if not name:
         raise ValueError("Recording name must be non-empty")
-    if not name.endswith(".avi"):
-        name += ".avi"
-    return (Path(__file__).parent.parent / "recordings" / name).resolve()
+    filename = (Path(__file__).parent.parent / "recordings" / name).resolve()
+    if filename.is_file():
+        return filename
+    filename = filename.with_suffix(".avi")
+    if filename.is_file():
+        return filename
+    filename = filename.with_name(filename.stem + "-flp.avi")
+    if filename.is_file():
+        return filename
+    raise FileNotFoundError(f"Recording not found: {name}")
 
 
 

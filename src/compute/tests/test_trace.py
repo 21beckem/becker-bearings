@@ -12,11 +12,12 @@ sys.path.insert(0, str(ROOT))
 from module.config import load_config
 from module.depth_mapper import DepthMapper, DepthResult
 from module.ground_plane import FloorEstimate, GroundPlaneEstimator
+from module.image_tools import ImageTools
 from module.map_geometry import Pose2D, sample_points
 from module.obstacle_map import ObstacleMap
 from module.point_cloud import PointCloud
 from module.pose_tracker import PoseTracker
-from module.trace import ComputeTrace, RejectionReason
+from module.trace import ComputeTrace, RejectionReason, TraceDisplayMode
 
 
 def simple_result(width=20, height=20):
@@ -34,20 +35,30 @@ def simple_result(width=20, height=20):
 
 
 class TraceTests(unittest.TestCase):
+    def test_depth_palette_is_red_near_blue_far(self):
+        disparity_colors = ImageTools.disparity_color_map(
+            np.array([[1.0, 10.0]], np.float32), 10.0)[0]
+        distance_colors = ImageTools.distance_color_map(
+            np.array([[1.0, 10.0]], np.float32))[0]
+        self.assertGreater(int(disparity_colors[1, 2]), int(disparity_colors[0, 2]))
+        self.assertGreater(int(distance_colors[0, 2]), int(distance_colors[1, 2]))
+
     def test_disabled_trace_does_not_record(self):
         trace = ComputeTrace(enabled=False)
-        self.assertIsNone(trace.record("ignored", np.ones(2)))
+        self.assertIsNone(trace.record("ignored", np.ones(2), display_mode=None))
         self.assertEqual(trace.names, ())
 
     def test_layers_are_unique_and_read_only_copies(self):
         trace = ComputeTrace(enabled=True)
         values = np.array([1.0, 2.0])
-        layer = trace.record("test.values", values, stage="test")
+        layer = trace.record("test.values", values, display_mode="info", stage="test")
+        self.assertEqual(layer.display_mode, TraceDisplayMode.INFO)
+        self.assertEqual(layer.display_group, "test")
         values[0] = 99
         self.assertEqual(layer.values.tolist(), [1.0, 2.0])
         self.assertFalse(layer.values.flags.writeable)
         with self.assertRaises(ValueError):
-            trace.record("test.values", np.zeros(1))
+            trace.record("test.values", np.zeros(1), display_mode="info")
 
     def test_sample_points_trace_preserves_source_indices_and_rejections(self):
         result = simple_result(3, 2)

@@ -346,7 +346,7 @@ class ObstacleMap:
         self.tracking_ok = bool(pose is not None and pose.tracking_ok)
         if not floor.usable or not self.tracking_ok:
             if trace is not None and trace.enabled:
-                trace.record("obstacles.integration", np.array([0], np.int8),
+                trace.record("obstacles.integration", np.array([0], np.int8), display_mode="info",
                              stage="obstacles", metadata={
                                  "integrated": False,
                                  "reason": "floor unavailable" if not floor.usable
@@ -359,7 +359,7 @@ class ObstacleMap:
             traversed = self._clear_traversed_to_unknown(
                 pose, timestamp_s, np.empty(0, np.int64))
             if trace is not None and trace.enabled:
-                trace.record("obstacles.integration", np.array([0], np.int8),
+                trace.record("obstacles.integration", np.array([0], np.int8), display_mode="info",
                              stage="obstacles", metadata={
                                  "integrated": False, "reason": "stale floor"})
             return {"integrated": False, "obstacle_cells": 0, "floor_cells": 0,
@@ -378,7 +378,7 @@ class ObstacleMap:
             traversed = self._clear_traversed_to_unknown(
                 pose, timestamp_s, np.empty(0, np.int64))
             if trace is not None and trace.enabled:
-                trace.record("obstacles.integration", np.array([1], np.int8),
+                trace.record("obstacles.integration", np.array([1], np.int8), display_mode="info",
                              stage="obstacles", metadata={
                                  "integrated": True, "points": 0})
             return {"integrated": True, "obstacle_cells": 0, "floor_cells": 0,
@@ -421,21 +421,21 @@ class ObstacleMap:
             point_reasons[obstacle_raw & ~obstacle] |= int(RejectionReason.ARTIFACT_REJECTED)
             point_reasons[danger_raw & ~danger] |= int(RejectionReason.UNSUPPORTED_DROPOFF)
             point_reasons[~inside] |= int(RejectionReason.OUTSIDE_MAP)
-            trace.record("obstacles.points.camera", p_cam, stage="obstacles",
+            trace.record("obstacles.points.camera", p_cam, display_mode="point-cloud", stage="obstacles",
                          accepted=np.ones(len(p_cam), bool),
                          rejection_reason=point_reasons,
                          source_indices=source, coordinate_frame="camera")
-            trace.record("obstacles.points.gravity", p_grav, stage="obstacles",
+            trace.record("obstacles.points.gravity", p_grav, display_mode="point-cloud", stage="obstacles",
                          accepted=np.ones(len(p_grav), bool),
                          rejection_reason=point_reasons,
                          source_indices=source, coordinate_frame="gravity")
             trace.record("obstacles.points.world", np.column_stack((x_world, z_world, h)),
-                         stage="obstacles", accepted=np.ones(len(p_grav), bool),
+                         display_mode="point-cloud", stage="obstacles", accepted=np.ones(len(p_grav), bool),
                          rejection_reason=point_reasons, source_indices=source,
                          coordinate_frame="world_xz")
             trace.record("obstacles.classification",
                          np.column_stack((h, sigma_z, min_h, danger_threshold)),
-                         stage="obstacles", accepted=obstacle | danger,
+                         display_mode="info", stage="obstacles", accepted=obstacle | danger,
                          rejection_reason=point_reasons, source_indices=source,
                          coordinate_frame="gravity",
                          metadata={"columns": ("height_m", "sigma_z", "min_obstacle_height_m",
@@ -474,7 +474,7 @@ class ObstacleMap:
             # resumes.
             self.floor_hits.ravel()[obs_flat[confirmed]] *= 0.5
             if trace is not None and trace.enabled:
-                trace.record("obstacles.edge_weights", confidence, stage="obstacles",
+                trace.record("obstacles.edge_weights", confidence, display_mode="info", stage="obstacles",
                              accepted=np.ones(len(confidence), bool),
                              rejection_reason=np.full(len(confidence),
                                                       int(RejectionReason.EDGE_WEIGHTED),
@@ -529,18 +529,18 @@ class ObstacleMap:
         self._remember_obstacles(confirmed, timestamp_s)
         if trace is not None and trace.enabled:
             trace.record("obstacles.points.cells", np.column_stack((ix, iz, flat)),
-                         stage="obstacles", accepted=inside,
+                         display_mode="info", stage="obstacles", accepted=inside,
                          rejection_reason=np.where(
                              inside, 0, int(RejectionReason.OUTSIDE_MAP)).astype(np.uint32),
                          source_indices=np.column_stack((sample_rows, cols)),
                          coordinate_frame="map_cell")
             trace.record("obstacles.evidence", np.stack((
                 self.hits, self.floor_hits, self.danger_hits,
-                self.min_height, self.max_height)), stage="obstacles",
+                self.min_height, self.max_height)), display_mode="image", stage="obstacles",
                          coordinate_frame="map_cell")
-            trace.record("obstacles.state_grid", self.state_grid(), stage="obstacles",
+            trace.record("obstacles.state_grid", self.state_grid(), display_mode="image", stage="obstacles",
                          coordinate_frame="map_cell")
-            trace.record("obstacles.integration", np.array([1], np.int8),
+            trace.record("obstacles.integration", np.array([1], np.int8), display_mode="info",
                          stage="obstacles", metadata={
                              "integrated": True,
                              "points": int(len(p_cam)),

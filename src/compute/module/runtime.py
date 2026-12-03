@@ -6,6 +6,7 @@ from .benchmark import Benchmark
 from .depth_mapper import DepthMapper
 from .ground_plane import FloorEstimate, GroundPlaneEstimator
 from .obstacle_map import ObstacleMap
+from .point_cloud import PointCloud
 from .pose_tracker import PoseTracker
 from .trace import ComputeTrace
 
@@ -30,7 +31,7 @@ class ComputeSnapshot:
 class ComputeRuntime:
     """Own the always-on compute pipeline, without owning any display."""
 
-    def __init__(self, config, trace_enabled=False):
+    def __init__(self, config, trace_enabled=True):
         self.config = config
         self.trace_enabled = bool(trace_enabled)
         self._frame_id = 0
@@ -57,6 +58,11 @@ class ComputeRuntime:
                 self.grid.integrate(result, floor, pose, timestamp_s, trace=trace)
             else:
                 self.grid.integrate(result, floor, pose, timestamp_s)
+        if self.trace_enabled:
+            # Keep the developer cloud in the same immutable trace as the
+            # pipeline layers. The normal runtime path does not pay for this
+            # extra representation when tracing is explicitly disabled.
+            PointCloud.from_depth(result, min_confidence=1, trace=trace)
         return ComputeSnapshot(
             timestamp_s=timestamp_s,
             result=result,

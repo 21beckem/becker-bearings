@@ -11,25 +11,26 @@ begin.bat
 
 The window has a header and footer around a 2×2 panel grid. The top-left panel
 shows lens-specific information and the top-right panel previews the current
-tactile grip frame. The bottom-left panel contains the depth view tabs
-(disparity and point cloud), and the bottom-right panel shows the lens view.
+tactile grip frame. The bottom-left panel contains the searchable debug-layer
+browser, and the bottom-right panel shows the lens view.
 
-The bottom-left panel starts in disparity mode. Choose the initial mode from
-the command line, then use the tabs below the panel to switch while the program
-is running:
+The debug panel remembers the last selected layer and collapsed groups and
+starts with them on the next run. The command line can choose the initial kind
+of layer if no saved selection exists:
 
 ```bat
 begin.bat --depth-view disparity
 begin.bat --depth-view point-cloud
 ```
 
-The point-cloud tab shows the latest processed frame and preserves its camera
+The point-cloud view shows the latest processed frame and preserves its camera
 view as frames arrive. In the 3D view, left-drag orbits, Ctrl+left-drag pans,
 the mouse wheel zooms, and Reset view returns to a camera-perspective view from
-the fitted camera height, aimed at the floor ahead of the camera. Once the
-compute layer has a usable floor fit, the points are rotated into gravity
-coordinates so the floor is horizontal at Y=0 and the view reports the
-gravity-aligned state.
+the fitted camera height, aimed at the floor ahead of the camera. Use `[` or
+`-` to reduce point size and `]`, `=`, or `+` to increase it; the size is
+remembered across restarts. Once the compute layer has a usable floor fit, the
+points are rotated into gravity coordinates so the floor is horizontal at Y=0
+and the view reports the gravity-aligned state.
 
 Arguments may be passed through to the application. By default it replays the
 configured stereo recording; use `begin.bat --camera` for the physical stereo
