@@ -15,10 +15,10 @@ For the person using the system, this physical interface is the only interface
 they will know. The screen interface is for development and/or someone who is
 with the blind person.
 
-The screen UI has a header, footer, and four equally sized cells in a 2×2 grid:
+The screen UI has a header, footer, and four cells in a 2×2 grid:
 
-- Top-left: a live preview of exactly what the tactile grip is displaying.
-- Top-right: lens-specific information. The lens controls this content.
+- Top-left: lens-specific information. The lens controls this content.
+- Top-right: a live preview of exactly what the tactile grip is displaying.
 - Bottom-left: the current disparity map from the most recently processed frame.
 - Bottom-right: the lens-view panel. A lens may use the top-down 2D view and add
   its own overlay, or control how the panel looks.

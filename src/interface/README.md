@@ -7,6 +7,13 @@ single active lens. From the repository root:
 begin.bat
 ```
 
+## Screen layout
+
+The window has a header and footer around a 2×2 panel grid. The top-left panel
+shows lens-specific information and the top-right panel previews the current
+tactile grip frame. The bottom-left panel contains the depth view tabs
+(disparity and point cloud), and the bottom-right panel shows the lens view.
+
 The bottom-left panel starts in disparity mode. Choose the initial mode from
 the command line, then use the tabs below the panel to switch while the program
 is running:
