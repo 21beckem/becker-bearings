@@ -59,7 +59,9 @@ def main(argv=None):
 
     runtime = ComputeRuntime(config)
     feed_class = PhysicalCameraFeed if args.camera else CameraFeed
-    worker = ComputeWorker(runtime, feed_class, config["camera"])
+    recording_mode = not args.camera
+    worker = ComputeWorker(runtime, feed_class, config["camera"],
+                           recording=recording_mode)
     screen_output = ScreenTactileOutput()
     if args.screen_only:
         hand_input = KeyboardHandInput()
@@ -84,7 +86,10 @@ def main(argv=None):
     controller.start(initial_lens)
 
     svg_path = Path(__file__).resolve().parents[1] / "assets" / "grip.svg"
-    window = ScreenShell(controller, worker, svg_path, hand_input, depth_view=args.depth_view)
+    window = ScreenShell(
+        controller, worker, svg_path, hand_input,
+        depth_view=args.depth_view, recording=recording_mode,
+    )
     worker.start()
     window.show()
     application.aboutToQuit.connect(controller.close)

@@ -88,6 +88,31 @@ class RecordedCameraFeedTests(unittest.TestCase):
             self.assertAlmostEqual(float(after_two_seconds.mean()), 60, delta=2)
             np.testing.assert_array_equal(repeated, after_two_seconds)
 
+    def test_pause_freezes_recording_clock_until_resume(self):
+        frame = np.zeros((48, 128, 3), dtype=np.uint8)
+        config = {"recording": "ignored.avi", "rotate_180": False}
+        with patch("module.recorded_camera_feed.recording_by_name",
+                   return_value=Path("ignored.avi")), \
+                patch("module.recorded_camera_feed.cv2.VideoCapture") as camera, \
+                patch("module.recorded_camera_feed.time.monotonic",
+                      side_effect=[0, 1, 4, 9, 10]):
+            camera.return_value.isOpened.return_value = True
+            camera.return_value.get.side_effect = [30.0, 1000.0]
+            camera.return_value.set.return_value = True
+            camera.return_value.read.return_value = (True, frame)
+            with CameraFeed(config) as feed:
+                first, _ = feed.read()
+                feed.pause()
+                during_pause, _ = feed.read()
+                repeated, _ = feed.read()
+                feed.resume()
+                after_resume, _ = feed.read()
+        self.assertEqual(feed._last_source_frame, 150)
+        self.assertEqual(float(first.mean()), 0.0)
+        self.assertEqual(float(during_pause.mean()), 0.0)
+        np.testing.assert_array_equal(during_pause, repeated)
+        np.testing.assert_array_equal(after_resume, during_pause)
+
     def test_signed_eye_delay_pairs_distinct_source_frames(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "offset.avi"

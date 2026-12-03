@@ -1,6 +1,7 @@
 """PySide6 developer shell for the compute and lens layers."""
 
 from pathlib import Path
+from time import monotonic
 
 import cv2
 import numpy as np
@@ -18,7 +19,7 @@ try:
     from PySide6.QtWidgets import (
         QApplication, QAbstractItemView, QGridLayout, QHBoxLayout, QHeaderView,
         QLabel, QLineEdit, QMainWindow, QTreeWidget, QTreeWidgetItem,
-        QVBoxLayout, QStackedWidget, QWidget,
+        QPushButton, QSlider, QVBoxLayout, QStackedWidget, QWidget,
     )
 except ImportError as error:
     raise RuntimeError(
@@ -29,6 +30,7 @@ from .contracts import HandInputState, SettingSpec, TactileState
 from .grip_svg import read_grip_points
 from .debug import debug
 from .point_cloud_view import PointCloudPanel
+from .playback import PlaybackTimeline
 
 
 def _image_to_pixmap(image):
@@ -488,11 +490,22 @@ class StatsPanel(QLabel):
 
 
 class ScreenShell(QMainWindow):
-    def __init__(self, controller, worker, svg_path, hand_input, depth_view="disparity"):
+    def __init__(self, controller, worker, svg_path, hand_input,
+                 depth_view="disparity", recording=False):
         super().__init__()
         self.controller = controller
         self.worker = worker
         self.hand_input = hand_input
+        self._recording = bool(recording)
+        self._timeline = PlaybackTimeline(self._recording)
+        self._presentations = {}
+        self._current_snapshot = None
+        self._current_output = None
+        self._initial_controller_update = False
+        self._follow_head = True
+        self._scrubbing = False
+        self._replaying_history = False
+        self._replay_deadline = None
         self.setWindowTitle("Becker Bearings | tactile lens development UI")
         self.resize(1400, 1000)
 
@@ -527,6 +540,24 @@ class ScreenShell(QMainWindow):
         layout.addWidget(self.depth_views, 2, 0)
         layout.addWidget(self.lens_view, 2, 1)
         layout.addWidget(self.footer, 3, 0, 1, 2)
+        if self._recording:
+            self._playback_bar = QWidget()
+            self._playback_bar.setObjectName("playbackBar")
+            playback_layout = QHBoxLayout(self._playback_bar)
+            playback_layout.setContentsMargins(6, 2, 6, 2)
+            self._playback_button = QPushButton("Pause")
+            self._playback_button.clicked.connect(self._toggle_playback)
+            self._playback_slider = QSlider(Qt.Orientation.Horizontal)
+            self._playback_slider.setMinimum(0)
+            self._playback_slider.setMaximum(0)
+            self._playback_slider.sliderPressed.connect(self._slider_pressed)
+            self._playback_slider.sliderReleased.connect(self._slider_released)
+            self._playback_slider.valueChanged.connect(self._slider_changed)
+            self._playback_status = QLabel("Recording: waiting for frames")
+            playback_layout.addWidget(self._playback_button)
+            playback_layout.addWidget(self._playback_slider, 1)
+            playback_layout.addWidget(self._playback_status)
+            layout.addWidget(self._playback_bar, 4, 0, 1, 2)
         layout.setRowStretch(1, 2)
         layout.setRowStretch(2, 3)
         layout.setColumnStretch(0, 2)
@@ -545,6 +576,8 @@ class ScreenShell(QMainWindow):
             "QLineEdit#debugSearch { background: #20282b; color: #eef3f3; border: 1px solid #506064; padding: 6px; font-size: 14px; }"
             "QLabel#debugStats { color: #b9d0d0; }"
             "QLabel#pointCloudHint, QLabel#pointCloudCount { color: #b9d0d0; }"
+            "QWidget#playbackBar { background: #263b40; }"
+            "QLabel#playbackBar { color: #b9d0d0; }"
         )
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
@@ -555,6 +588,19 @@ class ScreenShell(QMainWindow):
             shortcut = QShortcut(QKeySequence(sequence), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
             shortcut.activated.connect(lambda delta=delta: self._adjust_point_size(delta))
+        if self._recording:
+            shortcut = QShortcut(QKeySequence("P"), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(self._toggle_playback)
+            shortcut = QShortcut(QKeySequence("K"), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(self._toggle_playback)
+            shortcut = QShortcut(QKeySequence("J"), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(self._step_backward)
+            shortcut = QShortcut(QKeySequence("L"), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(self._step_forward)
 
     def _adjust_point_size(self, delta):
         size = self.depth_views.adjust_point_size(delta)
@@ -562,6 +608,10 @@ class ScreenShell(QMainWindow):
 
     def keyPressEvent(self, event):
         key = event.key()
+        if (self._recording and self.worker.paused and key in (
+                Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S,
+                Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter)):
+            return
         joystick = 0.0
         if key in (Qt.Key_Up, Qt.Key_W):
             joystick = 1.0
@@ -582,29 +632,132 @@ class ScreenShell(QMainWindow):
         else:
             super().keyPressEvent(event)
 
-    def keyReleaseEvent(self, event):
-        key = event.key()
-        if key in (Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S):
-            debug("ui_key_release key=%s", key)
-            self.hand_input.set_state(joystick=0.0)
-        elif key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
-            debug("ui_key_release key=%s button_down=False", key)
-            self.hand_input.set_state(button_down=False, button_pressed=False)
+    def _toggle_playback(self):
+        if not self._recording:
+            return
+        if self._timeline.playing or self._replaying_history:
+            self._replaying_history = False
+            self._replay_deadline = None
+            self._timeline.pause()
+            self.worker.pause()
+            self._clear_hand_input()
+            self._playback_button.setText("Play")
+            return
+        if self._timeline.cursor < self._timeline.high_water:
+            self._replaying_history = True
+            self._timeline.play()
+            self._replay_deadline = monotonic()
         else:
-            super().keyReleaseEvent(event)
+            self._timeline.play()
+            self.worker.resume()
+        self._clear_hand_input()
+        self._playback_button.setText("Pause")
 
-    def _poll(self):
-        if self.worker.error is not None:
-            self.header.setText(f"Compute error: {self.worker.error}")
-            self.timer.stop()
+    def _slider_pressed(self):
+        if not self._recording:
             return
-        snapshot = self.worker.latest()
-        output = self.controller.update(snapshot, self.hand_input.read())
-        if snapshot is None:
-            if self.worker.finished:
-                self.header.setText("Compute finished")
-                self.timer.stop()
+        self._scrubbing = True
+        self._replaying_history = False
+        self._replay_deadline = None
+        self._timeline.pause()
+        self.worker.pause()
+        self._clear_hand_input()
+        self._playback_button.setText("Play")
+
+    def _slider_released(self):
+        self._scrubbing = False
+
+    def _pause_for_manual_step(self):
+        self._replaying_history = False
+        self._replay_deadline = None
+        self._timeline.pause()
+        self.worker.pause()
+        self._clear_hand_input()
+        self._playback_button.setText("Play")
+
+    def _step_backward(self):
+        if not self._recording:
             return
+        self._pause_for_manual_step()
+        if self._timeline.cursor <= 0:
+            return
+        self._follow_head = False
+        self._timeline.seek(self._timeline.cursor - 1)
+        self._set_slider_head()
+        self._show_history(self._timeline.cursor)
+
+    def _step_forward(self):
+        if not self._recording:
+            return
+        self._pause_for_manual_step()
+        if self._timeline.cursor < self._timeline.high_water:
+            self._timeline.seek(self._timeline.cursor + 1)
+            self._follow_head = self._timeline.cursor >= self._timeline.high_water
+            self._set_slider_head()
+            self._show_history(self._timeline.cursor)
+            return
+        # At the high-water mark, ask compute for exactly one new source frame.
+        # The worker pauses itself again immediately after that frame.
+        self._follow_head = True
+        self.worker.step()
+
+    def _slider_changed(self, value):
+        if not self._recording or not self.worker.paused:
+            return
+        if value > self._timeline.high_water:
+            return
+        self._follow_head = value >= self._timeline.high_water
+        self._timeline.seek(value)
+        self._show_history(value)
+
+    def _set_slider_head(self):
+        if not self._recording:
+            return
+        self._playback_slider.blockSignals(True)
+        self._playback_slider.setMaximum(max(0, self._timeline.high_water))
+        self._playback_slider.setValue(max(0, self._timeline.cursor))
+        self._playback_slider.blockSignals(False)
+
+    def _show_history(self, index):
+        if index < 0 or index > self._timeline.high_water:
+            return
+        snapshot = self.worker.history_snapshot(index)
+        output = self._presentations.get(index, self._current_output)
+        if output is None:
+            output = self.controller.last_output
+        self._set_slider_head()
+        self._render_snapshot(snapshot, output, historical=True)
+
+    def _clear_hand_input(self):
+        setter = getattr(self.hand_input, "set_state", None)
+        if setter is not None:
+            setter(joystick=0.0, button_down=False, button_pressed=False)
+
+    def _advance_history_replay(self):
+        if not self._recording or not self._replaying_history or self._scrubbing:
+            return
+        if self._timeline.cursor >= self._timeline.high_water:
+            self._replaying_history = False
+            self._follow_head = True
+            self.worker.resume()
+            return
+        now = monotonic()
+        if self._replay_deadline is not None and now < self._replay_deadline:
+            return
+        next_index = self._timeline.cursor + 1
+        self._timeline.seek(next_index)
+        self._set_slider_head()
+        self._show_history(next_index)
+        if next_index < self._timeline.high_water:
+            current = self.worker.history_metadata(next_index).timestamp_s
+            following = self.worker.history_metadata(next_index + 1).timestamp_s
+            self._replay_deadline = now + max(0.001, following - current)
+        else:
+            self._replay_deadline = now
+
+    def _render_snapshot(self, snapshot, output, historical=False):
+        self._current_snapshot = snapshot
+        self._current_output = output
         self.header.setText(output.header_text or self.controller.audio.current_text or " ")
         self.tactile.set_frame(output.tactile)
         self.info.set_output(output, self.controller.audio.last_error)
@@ -623,6 +776,64 @@ class ScreenShell(QMainWindow):
         else:
             self.lens_view.set_image(render_map(snapshot.obstacle_map))
         self.footer.set_snapshot(snapshot)
+        if historical:
+            # Historical output is already computed. Send only tactile state;
+            # speech must never replay while scrubbing.
+            self.controller.tactile.send(output.tactile)
+        if self._recording:
+            index = self._timeline.cursor
+            metadata = self.worker.history_metadata(index)
+            self._playback_status.setText(
+                f"frame {metadata.source_frame}  |  {metadata.timestamp_s:.2f}s"
+                f"  |  newest {self._timeline.high_water}"
+            )
+
+    def keyReleaseEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S):
+            debug("ui_key_release key=%s", key)
+            self.hand_input.set_state(joystick=0.0)
+        elif key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            debug("ui_key_release key=%s button_down=False", key)
+            self.hand_input.set_state(button_down=False, button_pressed=False)
+        else:
+            super().keyReleaseEvent(event)
+
+    def _poll(self):
+        if self.worker.error is not None:
+            self.header.setText(f"Compute error: {self.worker.error}")
+            if not self._recording:
+                self.timer.stop()
+            return
+        self._advance_history_replay()
+        index, snapshot = self.worker.latest_record()
+        if snapshot is None:
+            if self.worker.finished:
+                if self._recording:
+                    self._timeline.mark_finished()
+                    self._playback_button.setText("Play")
+                    self._playback_status.setText(
+                        f"Recording finished at frame {self._timeline.high_water}"
+                    )
+                else:
+                    self.header.setText("Compute finished")
+                    self.timer.stop()
+            elif (self._current_snapshot is None and
+                  not self._initial_controller_update):
+                self.controller.update(None, self.hand_input.read())
+                self._initial_controller_update = True
+            return
+
+        output = self.controller.update(snapshot, self.hand_input.read())
+        self._initial_controller_update = True
+        if self._recording:
+            self._timeline.append(index)
+            self._presentations[index] = output
+            self._set_slider_head()
+            if self._follow_head and not self._replaying_history:
+                self._render_snapshot(snapshot, output)
+        else:
+            self._render_snapshot(snapshot, output)
 
     def closeEvent(self, event):
         self.timer.stop()

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from .benchmark import Benchmark
 from .depth_mapper import DepthMapper
 from .ground_plane import FloorEstimate, GroundPlaneEstimator
-from .obstacle_map import ObstacleMap
+from .obstacle_map import ObstacleMap, ObstacleMapSnapshot
 from .point_cloud import PointCloud
 from .pose_tracker import PoseTracker
 from .trace import ComputeTrace
@@ -13,9 +13,9 @@ from .trace import ComputeTrace
 
 @dataclass(frozen=True)
 class ComputeSnapshot:
-    """The latest compute result made available to a lens.
+    """One immutable compute result made available to a lens.
 
-    The contained NumPy arrays and map are owned by the compute runtime. Lenses
+    The contained NumPy arrays and map view are owned by this snapshot. Lenses
     should treat them as read-only and use the public map query methods.
     """
 
@@ -23,7 +23,7 @@ class ComputeSnapshot:
     result: object
     floor: FloorEstimate
     pose: object
-    obstacle_map: ObstacleMap
+    obstacle_map: ObstacleMapSnapshot
     benchmark: dict
     trace: ComputeTrace | None = None
 
@@ -68,7 +68,7 @@ class ComputeRuntime:
             result=result,
             floor=floor,
             pose=pose,
-            obstacle_map=self.grid,
+            obstacle_map=self.grid.snapshot(),
             benchmark=self.benchmark.results(),
             trace=trace if self.trace_enabled else None,
         )

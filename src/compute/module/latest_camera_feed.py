@@ -6,6 +6,10 @@ import time
 import cv2
 
 
+class FeedPaused(RuntimeError):
+    """Internal wake-up used when a paused feed has no new frame."""
+
+
 
 class LatestCameraFeed:
     """Read the newest pair and its capture timestamp, dropping queued old pairs."""
@@ -22,6 +26,10 @@ class LatestCameraFeed:
         self._error = None
         self._stopping = False
         self._last_source_frame = -1
+        self._latest_source_frame = -1
+        self._returned_source_frame = -1
+        self._paused = False
+        self._pause_acknowledged = False
 
     def __enter__(self):
         self._feed = self._feed_class(self.config).__enter__()
@@ -38,10 +46,25 @@ class LatestCameraFeed:
     def _capture_loop(self):
         while not self._stopping:
             try:
+                with self._condition:
+                    while self._paused and not self._stopping:
+                        self._pause_acknowledged = True
+                        self._condition.notify_all()
+                        self._condition.wait(timeout=0.5)
+                    self._pause_acknowledged = False
+                if self._stopping:
+                    return
                 if self._feed is None:
                     raise RuntimeError("Open LatestCameraFeed with a 'with' statement before reading")
                 left, right = self._feed.read()
-                if hasattr(self._feed, "_start_time"):
+                if hasattr(self._feed, "last_source_frame"):
+                    source_frame = self._feed.last_source_frame
+                    if source_frame <= self._last_source_frame:
+                        time.sleep(min(0.005, 0.25 / self._feed._fps))
+                        continue
+                    self._last_source_frame = source_frame
+                    timestamp_s = source_frame / self._feed._fps
+                elif hasattr(self._feed, "_start_time"):
                     # Real-time recorded_camera_feed.read() can return the same
                     # frame many times per source interval. Persistence must
                     # advance once per distinct source frame, not once per poll.
@@ -55,6 +78,7 @@ class LatestCameraFeed:
                     # Sequential recordings decode once in order. Pace them
                     # to source time while retaining the one-slot buffer.
                     source_frame = self._feed._frame_index - 1
+                    self._last_source_frame = source_frame
                     timestamp_s = source_frame / self._feed._fps
                     delay_s = self._playback_start_s + timestamp_s - time.monotonic()
                     if delay_s > 0:
@@ -69,24 +93,63 @@ class LatestCameraFeed:
             with self._condition:
                 if self._stopping:
                     return
+                if self._paused:
+                    continue
                 self._latest = (left, right, timestamp_s)
+                self._latest_source_frame = self._last_source_frame
                 self._serial += 1
                 self._condition.notify_all()
 
     def read(self):
         with self._condition:
+            if self._paused:
+                raise FeedPaused()
             while self._serial == self._returned and self._error is None and not self._stopping:
+                if self._paused:
+                    raise FeedPaused()
                 self._condition.wait(timeout=0.5)
             if self._serial != self._returned:
                 self._returned = self._serial
+                self._returned_source_frame = self._latest_source_frame
                 return self._latest
             if self._error is not None:
                 raise self._error
             raise RuntimeError("Live camera feed is closed")
 
+    @property
+    def source_frame(self):
+        with self._condition:
+            return self._returned_source_frame
+
+    def pause(self):
+        with self._condition:
+            self._paused = True
+            if self._feed is not None and hasattr(self._feed, "pause"):
+                self._feed.pause()
+            self._condition.notify_all()
+            deadline = time.monotonic() + 1.0
+            while (self._thread is not None and self._thread.is_alive() and
+                   not self._pause_acknowledged and
+                   time.monotonic() < deadline):
+                self._condition.wait(timeout=0.05)
+
+    def resume(self):
+        with self._condition:
+            if self._feed is not None and hasattr(self._feed, "resume"):
+                self._feed.resume()
+            self._paused = False
+            self._pause_acknowledged = False
+            self._condition.notify_all()
+
+    @property
+    def paused(self):
+        with self._condition:
+            return self._paused
+
     def close(self):
         self._stopping = True
         with self._condition:
+            self._paused = False
             self._condition.notify_all()
         if self._feed is not None:
             self._feed.close()

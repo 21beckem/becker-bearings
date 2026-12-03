@@ -63,6 +63,9 @@ class CameraFeed(LiveCameraFeed):
             if not 1 <= self._fps <= 240:
                 raise RuntimeError(f"Cannot determine frame rate of recording {path}")
             self._start_time = time.monotonic()
+            self._paused_at = None
+            self._last_source_frame = -1
+            self._frame_count = int(self._capture.get(cv2.CAP_PROP_FRAME_COUNT))
         except BaseException:
             self.close()
             raise
@@ -71,17 +74,44 @@ class CameraFeed(LiveCameraFeed):
     def read(self):
         if self._capture is None:
             raise RuntimeError("Open CameraFeed with a 'with' statement before reading")
-        frame_index = int((time.monotonic() - self._start_time) * self._fps)
+        now = self._paused_at if self._paused_at is not None else time.monotonic()
+        frame_index = int((now - self._start_time) * self._fps)
         delay = self._right_eye_delay_frames
+        if self._frame_count > 0:
+            highest_index = frame_index + max(abs(delay), 0)
+            if highest_index >= self._frame_count:
+                raise RuntimeError("End of stereo recording")
         if delay == 0:
-            return self._read_at(frame_index)
+            result = self._read_at(frame_index)
+            self._last_source_frame = frame_index
+            return result
 
         # Start both eyes at valid source frames; the earlier eye runs out first.
         left_index = frame_index + max(delay, 0)
         right_index = frame_index + max(-delay, 0)
         left, _ = self._read_at(left_index)
         _, right = self._read_at(right_index)
+        self._last_source_frame = frame_index
         return left, right
+
+    def pause(self):
+        """Freeze the virtual recording clock."""
+        if self._paused_at is None:
+            self._paused_at = time.monotonic()
+
+    def resume(self):
+        """Resume the virtual recording clock without counting paused time."""
+        if self._paused_at is not None:
+            self._start_time += time.monotonic() - self._paused_at
+            self._paused_at = None
+
+    @property
+    def frame_count(self):
+        return self._frame_count
+
+    @property
+    def last_source_frame(self):
+        return self._last_source_frame
 
     def _read_at(self, frame_index):
         if not self._capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index):

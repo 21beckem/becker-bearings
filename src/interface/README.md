@@ -36,6 +36,14 @@ Arguments may be passed through to the application. By default it replays the
 configured stereo recording; use `begin.bat --camera` for the physical stereo
 camera or `begin.bat --recording <name>` to choose a recording.
 
+When a recording is selected, the playback bar can pause the virtual camera
+clock and browse the processed-frame history. The slider cannot move beyond the
+newest frame that compute has processed. Play resumes the recording at the
+newest frame, or replays cached history up to that frame first. Press `K` to
+toggle play/pause, `J` to step backward one frame, and `L` to step forward one
+frame. `J` and `L` pause playback; `L` at the newest frame processes exactly
+one more source frame. Playback controls are not shown for the live camera.
+
 The initial active lens is `src/lenses/main_menu.py`. The keyboard simulator
 maps Up/Down or W/S to the single-axis joystick and Space/Enter to the button.
 Left/Right and A/D are not controls. The SVG

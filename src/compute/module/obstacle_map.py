@@ -2,6 +2,7 @@
 
 import math
 from collections import OrderedDict
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -78,6 +79,32 @@ class ObstacleMap:
     @property
     def session_memory_cells(self):
         return sum(len(memory) for memory in self._memory_epochs.values())
+
+    def snapshot(self):
+        """Return an immutable, frame-local view for history and display."""
+        states = np.array(self.state_grid(), copy=True)
+        walked = np.array(self.walked_path_mask(), copy=True)
+        floor_evidence = np.array(self.floor_hits > 0, copy=True)
+        recent_obstacles = np.array(self._recent_obstacles.sum(axis=0) > 0,
+                                    copy=True)
+        for array in (states, walked, floor_evidence, recent_obstacles):
+            array.setflags(write=False)
+        return ObstacleMapSnapshot(
+            settings=dict(self.settings),
+            states=states,
+            walked=walked,
+            floor_evidence=floor_evidence,
+            recent_obstacles=recent_obstacles,
+            pose=self.pose,
+            tracking_ok=bool(self.tracking_ok),
+            integrated_frames=int(self.integrated_frames),
+            remembered_cells=int(self.remembered_cells),
+            session_memory_cells=int(self.session_memory_cells),
+            cell_m=float(self.cell_m),
+            side=int(self.side),
+            origin_x_m=float(self.origin_x_m),
+            origin_z_m=float(self.origin_z_m),
+        )
 
     def reset_local(self, epoch=None):
         """Discard a drifting live grid while retaining session memory."""
@@ -666,3 +693,111 @@ class ObstacleMap:
                 "danger_unknown": int(np.count_nonzero(region & (states == self.DANGER))),
                 "unknown": int(np.count_nonzero(region &
                               ((states == self.UNKNOWN) | (states == self.REMEMBERED))))}
+
+
+@dataclass(frozen=True)
+class ObstacleMapSnapshot:
+    """Read-only map state at one processed frame.
+
+    This intentionally implements the query surface used by map renderers and
+    lenses without retaining the mutable evidence/decay arrays of ObstacleMap.
+    """
+
+    settings: dict
+    states: np.ndarray
+    walked: np.ndarray
+    floor_evidence: np.ndarray
+    recent_obstacles: np.ndarray
+    pose: object
+    tracking_ok: bool
+    integrated_frames: int
+    remembered_cells: int
+    session_memory_cells: int
+    cell_m: float
+    side: int
+    origin_x_m: float
+    origin_z_m: float
+
+    UNKNOWN, FREE, OBSTACLE, DANGER, REMEMBERED = range(5)
+
+    def state_grid(self):
+        return self.states
+
+    def walked_path_mask(self):
+        return self.walked
+
+    def cell_state(self, x_m, z_m):
+        ix = int(math.floor((x_m - self.origin_x_m) / self.cell_m))
+        iz = int(math.floor((z_m - self.origin_z_m) / self.cell_m))
+        if not (0 <= ix < self.side and 0 <= iz < self.side):
+            return "unknown"
+        return ("unknown", "free", "obstacle", "unknown",
+                "remembered_obstacle")[self.states[iz, ix]]
+
+    def nearest_obstacle(self, direction_deg=0.0, width_deg=20.0):
+        if self.pose is None:
+            return None
+        iz, ix = np.nonzero(self.states == self.OBSTACLE)
+        if len(ix) == 0:
+            return None
+        dx = self.origin_x_m + (ix + 0.5) * self.cell_m - self.pose.x_m
+        dz = self.origin_z_m + (iz + 0.5) * self.cell_m - self.pose.z_m
+        distance = np.hypot(dx, dz)
+        bearing = np.rad2deg(np.arctan2(dx, dz) - self.pose.yaw_rad)
+        bearing = (bearing + 180) % 360 - 180
+        delta = (bearing - direction_deg + 180) % 360 - 180
+        selected = np.abs(delta) <= width_deg / 2
+        return float(distance[selected].min()) if np.any(selected) else None
+
+    def clearance_sectors(self):
+        if self.pose is None:
+            return {name: None for name in ("left", "front", "right")}
+        iz, ix = np.nonzero(self.states == self.OBSTACLE)
+        if not len(ix):
+            return {name: None for name in ("left", "front", "right")}
+        dx = self.origin_x_m + (ix + 0.5) * self.cell_m - self.pose.x_m
+        dz = self.origin_z_m + (iz + 0.5) * self.cell_m - self.pose.z_m
+        values = {}
+        for name, degrees in (("left", -45), ("front", 0), ("right", 45)):
+            angle = self.pose.yaw_rad + math.radians(degrees)
+            forward = dx * math.sin(angle) + dz * math.cos(angle)
+            lateral = dx * math.cos(angle) - dz * math.sin(angle)
+            selected = (forward > 0) & (np.abs(lateral) <=
+                                        self.settings["clearance_width_m"] / 2)
+            values[name] = float(forward[selected].min()) if np.any(selected) else None
+        return values
+
+    def blind_zone(self):
+        return {"near_m": self.settings["min_range_m"],
+                "below_frame_unknown": True, "tracking_ok": self.tracking_ok}
+
+    def forward_coverage(self, length_m, width_m):
+        if self.pose is None:
+            return None
+        iz, ix = np.indices(self.states.shape)
+        dx = self.origin_x_m + (ix + 0.5) * self.cell_m - self.pose.x_m
+        dz = self.origin_z_m + (iz + 0.5) * self.cell_m - self.pose.z_m
+        c, s = math.cos(self.pose.yaw_rad), math.sin(self.pose.yaw_rad)
+        forward = s * dx + c * dz
+        lateral = c * dx - s * dz
+        region = (forward >= 0) & (forward < length_m) & (
+            np.abs(lateral) < width_m / 2)
+        states = self.states
+        measured_floor = region & self.floor_evidence
+        return {"cells": int(np.count_nonzero(region)),
+                "floor_evidence_cells": int(np.count_nonzero(measured_floor)),
+                "floor_with_obstacle_evidence": int(np.count_nonzero(
+                    measured_floor & np.isin(states,
+                                             (self.OBSTACLE, self.DANGER)))),
+                "floor_with_recent_obstacle": int(np.count_nonzero(
+                    measured_floor & self.recent_obstacles)),
+                "floor_with_danger": int(np.count_nonzero(
+                    measured_floor & (states == self.DANGER))),
+                "free": int(np.count_nonzero(region & (states == self.FREE))),
+                "obstacle": int(np.count_nonzero(region & (states == self.OBSTACLE))),
+                "remembered": int(np.count_nonzero(
+                    region & (states == self.REMEMBERED))),
+                "danger_unknown": int(np.count_nonzero(
+                    region & (states == self.DANGER))),
+                "unknown": int(np.count_nonzero(region & (
+                    (states == self.UNKNOWN) | (states == self.REMEMBERED))))}
