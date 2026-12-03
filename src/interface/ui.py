@@ -15,7 +15,7 @@ try:
     from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
     from PySide6.QtSvg import QSvgRenderer
     from PySide6.QtWidgets import (
-        QApplication, QGridLayout, QLabel, QMainWindow, QVBoxLayout, QWidget,
+        QApplication, QGridLayout, QLabel, QMainWindow, QTabWidget, QVBoxLayout, QWidget,
     )
 except ImportError as error:
     raise RuntimeError(
@@ -25,6 +25,7 @@ except ImportError as error:
 from .contracts import HandInputState, TactileState
 from .grip_svg import read_grip_points
 from .debug import debug
+from .point_cloud_view import PointCloudPanel
 
 
 def _image_to_pixmap(image):
@@ -62,6 +63,26 @@ class ImagePanel(QLabel):
             return
         self.setPixmap(self._pixmap.scaled(
             self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+
+class DepthViewTabs(QTabWidget):
+    """Switch the bottom-left developer view without restarting compute."""
+
+    def __init__(self, initial_view="disparity", parent=None):
+        super().__init__(parent)
+        self.setObjectName("depthViews")
+        self.setDocumentMode(True)
+        self.setTabPosition(QTabWidget.TabPosition.South)
+        self.disparity = ImagePanel("Waiting for disparity map")
+        self.point_cloud = PointCloudPanel()
+        self.addTab(self.disparity, "Disparity")
+        self.addTab(self.point_cloud, "Point Cloud")
+        self.setCurrentIndex(1 if initial_view == "point-cloud" else 0)
+
+    def set_snapshot(self, snapshot):
+        """Update both tabs so switching views always shows the latest frame."""
+        self.disparity.set_image(ImageTools.depth_image(snapshot.result))
+        self.point_cloud.set_result(snapshot.result, snapshot.floor)
 
 
 class TactilePreview(QWidget):
@@ -137,7 +158,7 @@ class StatsPanel(QLabel):
 
 
 class ScreenShell(QMainWindow):
-    def __init__(self, controller, worker, svg_path, hand_input):
+    def __init__(self, controller, worker, svg_path, hand_input, depth_view="disparity"):
         super().__init__()
         self.controller = controller
         self.worker = worker
@@ -155,13 +176,16 @@ class ScreenShell(QMainWindow):
         self.header.setMargin(12)
         self.tactile = TactilePreview(svg_path)
         self.info = InfoPanel()
-        self.disparity = ImagePanel("Waiting for disparity map")
+        self.depth_views = DepthViewTabs(depth_view)
+        # Keep the old attribute available to small integrations that used the
+        # disparity panel directly before the tabs were introduced.
+        self.disparity = self.depth_views.disparity
         self.lens_view = ImagePanel("Waiting for lens view")
         self.footer = StatsPanel()
         layout.addWidget(self.header, 0, 0, 1, 2)
         layout.addWidget(self.tactile, 1, 0)
         layout.addWidget(self.info, 1, 1)
-        layout.addWidget(self.disparity, 2, 0)
+        layout.addWidget(self.depth_views, 2, 0)
         layout.addWidget(self.lens_view, 2, 1)
         layout.addWidget(self.footer, 3, 0, 1, 2)
         layout.setRowStretch(1, 1)
@@ -173,6 +197,12 @@ class ScreenShell(QMainWindow):
             "QLabel#panel, QWidget#panel { background: #20282b; border: 1px solid #506064; }"
             "QLabel#header { background: #263b40; font-size: 20px; }"
             "QLabel#footer { background: #263b40; color: #b9d0d0; }"
+            "QTabWidget#depthViews { background: #20282b; }"
+            "QTabWidget#depthViews::pane { border: 1px solid #506064; }"
+            "QTabWidget#depthViews QTabBar::tab { background: #263b40; color: #b9d0d0; "
+            "padding: 8px 28px; border: 1px solid #506064; }"
+            "QTabWidget#depthViews QTabBar::tab:selected { background: #20d8d1; color: #101416; }"
+            "QLabel#pointCloudHint, QLabel#pointCloudCount { color: #b9d0d0; }"
         )
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
@@ -220,7 +250,7 @@ class ScreenShell(QMainWindow):
         self.header.setText(output.header_text or self.controller.audio.current_text or " ")
         self.tactile.set_frame(output.tactile)
         self.info.set_output(output, self.controller.audio.last_error)
-        self.disparity.set_image(ImageTools.depth_image(snapshot.result))
+        self.depth_views.set_snapshot(snapshot)
         if output.view_mode == "camera":
             self.lens_view.set_image(snapshot.result.gray)
         elif output.view_mode == "disparity":

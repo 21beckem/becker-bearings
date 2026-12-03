@@ -12,6 +12,10 @@ class PointCloud:
 
     points: np.ndarray
     intensity: np.ndarray
+    # Optional source values retained for visualizers that need to color the
+    # cloud by the same disparity/confidence information as the depth image.
+    disparity: np.ndarray | None = None
+    confidence: np.ndarray | None = None
 
     @classmethod
     def from_depth(cls, result, min_confidence=2):
@@ -24,20 +28,36 @@ class PointCloud:
         valid = np.isfinite(homogeneous).all(axis=0) & (homogeneous[3] > 1e-9)
         points = (homogeneous[:3, valid] / homogeneous[3, valid]).T.astype(np.float32)
         forward = np.isfinite(points).all(axis=1) & (points[:, 2] > 0)
-        return cls(points[forward], result.gray[rows, cols][valid][forward])
+        return cls(
+            points[forward],
+            result.gray[rows, cols][valid][forward],
+            disparity[valid][forward].astype(np.float32),
+            result.confidence[rows, cols][valid][forward],
+        )
 
     def downsample(self, voxel_size):
         """Return a new cloud averaging points inside each voxel (metres)."""
         if not np.isfinite(voxel_size) or voxel_size <= 0:
             raise ValueError("voxel_size must be positive and finite")
         if len(self.points) == 0:
-            return PointCloud(self.points.copy(), self.intensity.copy())
+            return PointCloud(
+                self.points.copy(),
+                self.intensity.copy(),
+                None if self.disparity is None else self.disparity.copy(),
+                None if self.confidence is None else self.confidence.copy(),
+            )
         cells = np.floor(self.points / voxel_size).astype(np.int64)
         _, inverse, counts = np.unique(cells, axis=0, return_inverse=True, return_counts=True)
         points = np.stack([np.bincount(inverse, self.points[:, axis]) / counts
                            for axis in range(3)], axis=1).astype(np.float32)
         intensity = (np.bincount(inverse, self.intensity) / counts).astype(np.uint8)
-        return PointCloud(points, intensity)
+        disparity = None
+        if self.disparity is not None:
+            disparity = (np.bincount(inverse, self.disparity) / counts).astype(np.float32)
+        confidence = None
+        if self.confidence is not None:
+            confidence = np.rint(np.bincount(inverse, self.confidence) / counts).astype(np.uint8)
+        return PointCloud(points, intensity, disparity, confidence)
 
     def export(self, path):
         """Write binary little-endian PLY, including grayscale RGB per vertex."""

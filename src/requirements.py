@@ -14,6 +14,8 @@ REQUIRED_PACKAGES = {
     'open3d': 'open3d',
     'scipy': 'scipy',
     'skimage': 'scikit-image',
+    'pyqtgraph': 'pyqtgraph',
+    'OpenGL': 'PyOpenGL',
     'PySide6': 'PySide6',
     'pyttsx3': 'pyttsx3'
 }

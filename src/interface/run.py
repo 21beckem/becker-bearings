@@ -34,6 +34,12 @@ def main(argv=None):
     parser.add_argument("--tactile-interval", type=float, default=0.01,
                         help="seconds between tactile hardware updates")
     parser.add_argument("--lens", default="main_menu", help="the initial lens to load (default: main_menu)")
+    parser.add_argument(
+        "--depth-view",
+        choices=("disparity", "point-cloud"),
+        default="disparity",
+        help="initial bottom-left view; tabs can switch views while running",
+    )
     parser.add_argument("--debug-log", default="",
                         help="write detailed input/menu/speech diagnostics to this file")
     parser.add_argument("--screen-only", action="store_true",
@@ -76,7 +82,7 @@ def main(argv=None):
     controller.start(initial_lens)
 
     svg_path = Path(__file__).resolve().parents[1] / "assets" / "grip.svg"
-    window = ScreenShell(controller, worker, svg_path, hand_input)
+    window = ScreenShell(controller, worker, svg_path, hand_input, depth_view=args.depth_view)
     worker.start()
     window.show()
     application.aboutToQuit.connect(controller.close)

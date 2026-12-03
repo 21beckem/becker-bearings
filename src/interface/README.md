@@ -7,6 +7,23 @@ single active lens. From the repository root:
 begin.bat
 ```
 
+The bottom-left panel starts in disparity mode. Choose the initial mode from
+the command line, then use the tabs below the panel to switch while the program
+is running:
+
+```bat
+begin.bat --depth-view disparity
+begin.bat --depth-view point-cloud
+```
+
+The point-cloud tab shows the latest processed frame and preserves its camera
+view as frames arrive. In the 3D view, left-drag orbits, Ctrl+left-drag pans,
+the mouse wheel zooms, and Reset view returns to a camera-perspective view from
+the fitted camera height, aimed at the floor ahead of the camera. Once the
+compute layer has a usable floor fit, the points are rotated into gravity
+coordinates so the floor is horizontal at Y=0 and the view reports the
+gravity-aligned state.
+
 Arguments may be passed through to the application. By default it replays the
 configured stereo recording; use `begin.bat --camera` for the physical stereo
 camera or `begin.bat --recording <name>` to choose a recording.
