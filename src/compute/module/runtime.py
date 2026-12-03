@@ -7,6 +7,7 @@ from .depth_mapper import DepthMapper
 from .ground_plane import FloorEstimate, GroundPlaneEstimator
 from .obstacle_map import ObstacleMap
 from .pose_tracker import PoseTracker
+from .trace import ComputeTrace
 
 
 @dataclass(frozen=True)
@@ -23,13 +24,16 @@ class ComputeSnapshot:
     pose: object
     obstacle_map: ObstacleMap
     benchmark: dict
+    trace: ComputeTrace | None = None
 
 
 class ComputeRuntime:
     """Own the always-on compute pipeline, without owning any display."""
 
-    def __init__(self, config):
+    def __init__(self, config, trace_enabled=False):
         self.config = config
+        self.trace_enabled = bool(trace_enabled)
+        self._frame_id = 0
         self.depth = DepthMapper(config)
         self.ground = GroundPlaneEstimator(config)
         self.tracker = PoseTracker(config)
@@ -37,14 +41,22 @@ class ComputeRuntime:
         self.benchmark = Benchmark().setup("capture", "depth", "mapping")
 
     def process(self, left, right, timestamp_s):
+        trace = ComputeTrace(self._frame_id, timestamp_s, self.trace_enabled)
+        self._frame_id += 1
         with self.benchmark.measure("depth"):
-            result = self.depth.compute(left, right)
+            result = (self.depth.compute(left, right, trace=trace)
+                      if self.trace_enabled else self.depth.compute(left, right))
         with self.benchmark.measure("mapping"):
-            floor = self.ground.fit(result, timestamp_s)
-            pose = self.tracker.update(result, floor, timestamp_s)
+            floor = (self.ground.fit(result, timestamp_s, trace=trace)
+                     if self.trace_enabled else self.ground.fit(result, timestamp_s))
+            pose = (self.tracker.update(result, floor, timestamp_s, trace=trace)
+                    if self.trace_enabled else self.tracker.update(result, floor, timestamp_s))
             if self.tracker.reset_map or self.tracker.loop_closure:
                 self.grid.reset_local(self.tracker.map_epoch)
-            self.grid.integrate(result, floor, pose, timestamp_s)
+            if self.trace_enabled:
+                self.grid.integrate(result, floor, pose, timestamp_s, trace=trace)
+            else:
+                self.grid.integrate(result, floor, pose, timestamp_s)
         return ComputeSnapshot(
             timestamp_s=timestamp_s,
             result=result,
@@ -52,6 +64,7 @@ class ComputeRuntime:
             pose=pose,
             obstacle_map=self.grid,
             benchmark=self.benchmark.results(),
+            trace=trace if self.trace_enabled else None,
         )
 
     def finish(self):

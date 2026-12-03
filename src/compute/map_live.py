@@ -12,11 +12,13 @@ from module.camera_feed import CameraFeed as PhysicalCameraFeed
 from module.map_view import MapWindow
 from module.obstacle_map import ObstacleMap
 from module.pose_tracker import PoseTracker
+from module.trace import ComputeTrace
 
 
 def main(
         camera_feed_class: (type[CameraFeed | PhysicalCameraFeed]) = CameraFeed,
-        recorded_feed_name: (str | None) = None
+        recorded_feed_name: (str | None) = None,
+        trace_enabled=False,
     ):
     config = load_config()
     depth = DepthMapper(config)
@@ -28,6 +30,7 @@ def main(
         config["camera"]["recording"] = recording_by_name(recorded_feed_name)
     try:
         with LatestCameraFeed(camera_feed_class, config["camera"]) as feed, MapWindow() as window:
+            frame_id = 0
             while window.is_open:
                 try:
                     with bench.measure("capture"):
@@ -37,15 +40,26 @@ def main(
                         break
                     raise
                 with bench.measure("depth"):
-                    result = depth.compute(left, right)
+                    trace = ComputeTrace(frame_id, timestamp_s, trace_enabled)
+                    frame_id += 1
+                    result = (depth.compute(left, right, trace=trace)
+                              if trace_enabled else depth.compute(left, right))
                 with bench.measure("mapping"):
-                    floor = ground.fit(result, timestamp_s)
-                    pose = tracker.update(result, floor, timestamp_s)
+                    floor = (ground.fit(result, timestamp_s, trace=trace)
+                             if trace_enabled else ground.fit(result, timestamp_s))
+                    pose = (tracker.update(result, floor, timestamp_s, trace=trace)
+                            if trace_enabled else tracker.update(result, floor, timestamp_s))
                     if tracker.reset_map or tracker.loop_closure:
                         grid.reset_local(tracker.map_epoch)
-                    grid.integrate(result, floor, pose, timestamp_s)
+                    if trace_enabled:
+                        grid.integrate(result, floor, pose, timestamp_s, trace=trace)
+                    else:
+                        grid.integrate(result, floor, pose, timestamp_s)
                 with bench.measure("display"):
-                    window.update(result, grid)
+                    if trace_enabled:
+                        window.update(result, grid, trace=trace)
+                    else:
+                        window.update(result, grid)
     finally:
         bench.display()
         if config["benchmark"]["output"] is not None:

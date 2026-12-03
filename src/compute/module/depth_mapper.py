@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from .calibration import Rectifier, load_calibration
+from .trace import ComputeTrace, RejectionReason
 
 
 @dataclass
@@ -63,7 +64,7 @@ class DepthMapper:
             mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY)
         self._kernel = np.ones((3, 3), np.uint8)
 
-    def compute(self, left, right):
+    def compute(self, left, right, trace: ComputeTrace | None = None):
         """Accept uint8 grayscale/BGR frames in left, right order. Never swaps eyes."""
         for image in (left, right):
             if not isinstance(image, np.ndarray) or image.dtype != np.uint8:
@@ -74,6 +75,9 @@ class DepthMapper:
                 raise ValueError("Frames cannot be empty")
         if left.shape[:2] != right.shape[:2]:
             raise ValueError("Left and right frames must have the same size")
+        if trace is not None and trace.enabled:
+            trace.record("depth.input.left", left, stage="depth", coordinate_frame="image")
+            trace.record("depth.input.right", right, stage="depth", coordinate_frame="image")
         if self._rectifier is not None:
             left, right = self._rectifier.rectify(left, right)
         else:
@@ -85,20 +89,47 @@ class DepthMapper:
         elif self.scale != 1:
             left = cv2.resize(left, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_AREA)
             right = cv2.resize(right, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_AREA)
+        if trace is not None and trace.enabled:
+            trace.record("depth.preprocessed.left", left, stage="depth", coordinate_frame="image")
+            trace.record("depth.preprocessed.right", right, stage="depth", coordinate_frame="image")
         # Recover the columns SGBM would otherwise leave empty on the left.
         pad = self.max_disparity
         padded_left = cv2.copyMakeBorder(left, 0, 0, pad, 0, cv2.BORDER_REPLICATE)
         padded_right = cv2.copyMakeBorder(right, 0, 0, pad, 0, cv2.BORDER_REPLICATE)
         disparity = self._matcher.compute(padded_left, padded_right)[:, pad:].astype(np.float32) / 16
+        raw_disparity = disparity.copy()
+        reasons = np.zeros(disparity.shape, np.uint32)
+        reasons[disparity <= 0] |= int(RejectionReason.INVALID_MATCH)
+        if trace is not None and trace.enabled:
+            trace.record("depth.disparity.raw", raw_disparity, stage="depth",
+                         coordinate_frame="image")
         disparity[disparity < self._min_disparity] = 0
+        below_min = (raw_disparity > 0) & (raw_disparity < self._min_disparity)
+        reasons[below_min] |= int(RejectionReason.BELOW_MIN_DISPARITY)
         xs = np.arange(disparity.shape[1], dtype=np.float32)[None, :]
-        disparity[xs - disparity < self.block // 2] = 0
+        outside_left = (disparity > 0) & (xs - disparity < self.block // 2)
+        disparity[outside_left] = 0
+        reasons[outside_left] |= int(RejectionReason.OUTSIDE_LEFT_IMAGE)
         valid = disparity > 0
         hi = cv2.dilate(np.where(valid, disparity, 0).astype(np.float32), self._kernel)
         lo = cv2.erode(np.where(valid, disparity, 1e4).astype(np.float32), self._kernel)
         # Reject depth-edge artifacts ("flying pixels") using the original thresholds.
-        disparity[valid & (hi - lo > np.maximum(1.5, 0.05 * disparity))] = 0
+        flying = valid & (hi - lo > np.maximum(1.5, 0.05 * disparity))
+        disparity[flying] = 0
+        reasons[flying] |= int(RejectionReason.FLYING_PIXEL)
         gradient = cv2.Sobel(cv2.GaussianBlur(left, (3, 3), 0), cv2.CV_32F, 1, 0, ksize=3)
         texture = cv2.boxFilter(np.abs(gradient), -1, (2 * self.block + 1, 2 * self.block + 1))
         confidence = np.where(disparity > 0, np.where(texture >= self._texture_min, 2, 1), 0).astype(np.uint8)
+        weak = (disparity > 0) & (texture < self._texture_min)
+        reasons[weak] |= int(RejectionReason.LOW_TEXTURE)
+        if trace is not None and trace.enabled:
+            trace.record("depth.texture", texture, stage="depth", coordinate_frame="image")
+            trace.record("depth.confidence", confidence, stage="depth",
+                         accepted=confidence > 0, rejection_reason=reasons,
+                         coordinate_frame="image")
+            trace.record("depth.disparity.final", disparity, stage="depth",
+                         accepted=disparity > 0, rejection_reason=reasons,
+                         coordinate_frame="image")
+            trace.record("depth.rejection_reason", reasons, stage="depth",
+                         coordinate_frame="image")
         return DepthResult(disparity, confidence, left, self.Q, self.max_disparity)

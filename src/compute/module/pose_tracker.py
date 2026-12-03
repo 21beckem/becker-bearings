@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from .map_geometry import Pose2D
+from .trace import ComputeTrace, RejectionReason
 
 
 class PoseTracker:
@@ -375,7 +376,8 @@ class PoseTracker:
         self._set_previous(result, floor, corrected)
         return corrected
 
-    def update(self, result, floor, timestamp_s):
+    def update(self, result, floor, timestamp_s,
+               trace: ComputeTrace | None = None):
         self.reset_map = False
         self.loop_closure = None
         self.place_candidates = 0
@@ -390,6 +392,11 @@ class PoseTracker:
         self.lk_matches = 0
         self.recovery_matches = 0
         self.orb_matches = 0
+        if trace is not None and trace.enabled:
+            trace.record(
+                "tracking.depth_mask",
+                (result.confidence == 2) & (result.disparity > 0),
+                stage="tracking", coordinate_frame="image")
         floor_bridge = False
         if floor.usable:
             self._last_usable_floor = floor
@@ -402,7 +409,9 @@ class PoseTracker:
             floor = self._last_usable_floor
             floor_bridge = True
         else:
-            return self._lost(timestamp_s, "floor_lost")
+            pose = self._lost(timestamp_s, "floor_lost")
+            self._record_trace(trace)
+            return pose
         if self._anchor is None:
             origin = Pose2D()
             recovering = self._ever_initialized and self._lost_since_s is not None
@@ -411,7 +420,9 @@ class PoseTracker:
             if not self._set_anchor(result, floor, origin, timestamp_s):
                 if recovering:
                     self.map_epoch -= 1
-                return self._lost(timestamp_s, "few_features")
+                pose = self._lost(timestamp_s, "few_features")
+                self._record_trace(trace)
+                return pose
             self._set_previous(result, floor, origin)
             if recovering:
                 self.reset_map = True
@@ -427,7 +438,9 @@ class PoseTracker:
             if self._ever_initialized and len(self._places) > 1:
                 corrected = self._try_loop_closure(result, floor, origin, timestamp_s)
                 self.pose = corrected
+                self._record_trace(trace)
                 return corrected
+            self._record_trace(trace)
             return origin
         method = "lk"
         lk = self._lk_correspondences(result)
@@ -455,7 +468,9 @@ class PoseTracker:
         if solved is None:
             self.rejection = (self.recovery_rejection or self.lk_rejection or
                               self.orb_rejection)
-            return self._lost(timestamp_s, "tracking_lost")
+            pose = self._lost(timestamp_s, "tracking_lost")
+            self._record_trace(trace)
+            return pose
         pose, self.inliers = solved
         self.rejection = None
         if not floor_bridge and floor.fresh:
@@ -474,7 +489,26 @@ class PoseTracker:
                 anchor_distance >= self.settings["keyframe_translation_m"] or
                 anchor_yaw_delta >= self.settings["keyframe_yaw_deg"]):
             self._set_anchor(result, floor, pose, timestamp_s)
+        self._record_trace(trace)
         return pose
+
+    def _record_trace(self, trace):
+        if trace is None or not trace.enabled:
+            return
+        trace.record(
+            "tracking.pose",
+            np.array([self.pose.x_m, self.pose.z_m, self.pose.yaw_rad], np.float64),
+            stage="tracking", accepted=np.array([self.tracking_ok], bool),
+            rejection_reason=np.array([
+                0 if self.tracking_ok else int(RejectionReason.TRACKING_REJECTED)
+            ], np.uint32), coordinate_frame="world_xz",
+            metadata={"tracking_ok": bool(self.tracking_ok),
+                      "method": self.method,
+                      "inliers": int(self.inliers),
+                      "rejection": self.rejection,
+                      "lk_matches": int(self.lk_matches),
+                      "orb_matches": int(self.orb_matches),
+                      "recovery_matches": int(self.recovery_matches)})
 
     def _lost(self, timestamp_s, reason):
         if self._lost_since_s is None:

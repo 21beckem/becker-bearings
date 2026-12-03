@@ -234,6 +234,25 @@ matrix), and `max_disparity`. `result.depth_m` computes a metric Z image on dema
 invalid pixels set to 0. Display colors encode disparity, rather than linear metres:
 near points have warmer colors, weak matches are dimmed, and invalid pixels are dark.
 
+## Optional compute trace
+
+The compute runtime can retain an immutable, latest-frame trace of intermediate data,
+accepted samples, rejection reasons, weights, and map decisions. Tracing is disabled by
+default:
+
+```python
+from module.runtime import ComputeRuntime
+
+runtime = ComputeRuntime(config, trace_enabled=True)
+snapshot = runtime.process(left, right, timestamp_s)
+print(snapshot.trace.names)
+points = snapshot.trace.get("obstacles.points.camera")
+```
+
+Trace layers are read-only copies. Point layers retain source row/column indices and
+use `RejectionReason` bitmasks where available. The trace is intended for a future
+debug viewer; enabling it is not required for normal compute runs.
+
 ## Optional image and cloud exports
 
 Use this inside your own script in this directory, after computing `result`:

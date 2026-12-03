@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .trace import ComputeTrace, RejectionReason
+
 
 @dataclass
 class PointCloud:
@@ -18,16 +20,35 @@ class PointCloud:
     confidence: np.ndarray | None = None
 
     @classmethod
-    def from_depth(cls, result, min_confidence=2):
+    def from_depth(cls, result, min_confidence=2,
+                   trace: ComputeTrace | None = None):
         """Use solid pixels by default; pass 1 to also include weak matches."""
         if min_confidence not in (1, 2):
             raise ValueError("min_confidence must be 1 (weak + solid) or 2 (solid)")
-        rows, cols = np.nonzero((result.disparity > 0) & (result.confidence >= min_confidence))
+        candidate_mask = ((result.disparity > 0) &
+                          (result.confidence >= min_confidence))
+        if trace is not None and trace.enabled:
+            trace.record("cloud.candidate_mask", candidate_mask, stage="cloud",
+                         coordinate_frame="image",
+                         metadata={"min_confidence": int(min_confidence)})
+        rows, cols = np.nonzero(candidate_mask)
         disparity = result.disparity[rows, cols].astype(np.float64)
         homogeneous = result.Q @ np.stack((cols, rows, disparity, np.ones_like(disparity)))
-        valid = np.isfinite(homogeneous).all(axis=0) & (homogeneous[3] > 1e-9)
-        points = (homogeneous[:3, valid] / homogeneous[3, valid]).T.astype(np.float32)
+        finite = np.isfinite(homogeneous).all(axis=0)
+        valid_w = homogeneous[3] > 1e-9
+        valid = finite & valid_w
+        reasons = np.zeros(len(rows), np.uint32)
+        reasons[~finite] |= int(RejectionReason.NONFINITE_REPROJECTION)
+        reasons[finite & ~valid_w] |= int(RejectionReason.INVALID_HOMOGENEOUS_W)
+        points = np.full((len(rows), 3), np.nan, np.float32)
+        points[valid] = (homogeneous[:3, valid] / homogeneous[3, valid]).T.astype(np.float32)
         forward = np.isfinite(points).all(axis=1) & (points[:, 2] > 0)
+        reasons[valid & ~forward] |= int(RejectionReason.NONFINITE_REPROJECTION)
+        if trace is not None and trace.enabled:
+            trace.record("cloud.points", points, stage="cloud", accepted=forward,
+                         rejection_reason=reasons,
+                         source_indices=np.column_stack((rows, cols)),
+                         coordinate_frame="camera")
         return cls(
             points[forward],
             result.gray[rows, cols][valid][forward],
@@ -35,7 +56,7 @@ class PointCloud:
             result.confidence[rows, cols][valid][forward],
         )
 
-    def downsample(self, voxel_size):
+    def downsample(self, voxel_size, trace: ComputeTrace | None = None):
         """Return a new cloud averaging points inside each voxel (metres)."""
         if not np.isfinite(voxel_size) or voxel_size <= 0:
             raise ValueError("voxel_size must be positive and finite")
@@ -48,6 +69,18 @@ class PointCloud:
             )
         cells = np.floor(self.points / voxel_size).astype(np.int64)
         _, inverse, counts = np.unique(cells, axis=0, return_inverse=True, return_counts=True)
+        if trace is not None and trace.enabled:
+            trace.record("cloud.voxel_cells", cells, stage="cloud",
+                         accepted=np.ones(len(cells), bool),
+                         rejection_reason=np.full(len(cells),
+                                                  int(RejectionReason.VOXEL_DOWNSAMPLED),
+                                                  np.uint32),
+                         source_indices=np.arange(len(cells), dtype=np.int64),
+                         coordinate_frame="voxel",
+                         metadata={"voxel_size": float(voxel_size),
+                                   "voxel_count": int(len(counts))})
+            trace.record("cloud.voxel_inverse", inverse, stage="cloud",
+                         coordinate_frame="voxel")
         points = np.stack([np.bincount(inverse, self.points[:, axis]) / counts
                            for axis in range(3)], axis=1).astype(np.float32)
         intensity = (np.bincount(inverse, self.intensity) / counts).astype(np.uint8)
@@ -57,6 +90,12 @@ class PointCloud:
         confidence = None
         if self.confidence is not None:
             confidence = np.rint(np.bincount(inverse, self.confidence) / counts).astype(np.uint8)
+        if trace is not None and trace.enabled:
+            trace.record("cloud.downsampled_points", points, stage="cloud",
+                         accepted=np.ones(len(points), bool),
+                         coordinate_frame="camera",
+                         metadata={"voxel_size": float(voxel_size),
+                                   "source_count": int(len(self.points))})
         return PointCloud(points, intensity, disparity, confidence)
 
     def export(self, path):

@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from .map_geometry import camera_to_gravity, gravity_to_world_xz, sample_points
+from .trace import ComputeTrace, RejectionReason
 
 
 class ObstacleMap:
@@ -337,12 +338,19 @@ class ObstacleMap:
         minimum = s["obstacle_edge_min_confidence"]
         return (1 - (1 - minimum) * smooth_taper).astype(np.float32)
 
-    def integrate(self, result, floor, pose, timestamp_s):
+    def integrate(self, result, floor, pose, timestamp_s,
+                  trace: ComputeTrace | None = None):
         """Integrate one observation, or only advance decay when pose/floor is unsafe."""
         self._decay(timestamp_s)
         self.pose = pose
         self.tracking_ok = bool(pose is not None and pose.tracking_ok)
         if not floor.usable or not self.tracking_ok:
+            if trace is not None and trace.enabled:
+                trace.record("obstacles.integration", np.array([0], np.int8),
+                             stage="obstacles", metadata={
+                                 "integrated": False,
+                                 "reason": "floor unavailable" if not floor.usable
+                                 else "tracking unavailable"})
             return {"integrated": False, "obstacle_cells": 0, "floor_cells": 0,
                     "danger_cells": 0, "far_hints": 0, "carved_cells": 0,
                     "traversed_cells": 0}
@@ -350,13 +358,18 @@ class ObstacleMap:
         if not floor.fresh:
             traversed = self._clear_traversed_to_unknown(
                 pose, timestamp_s, np.empty(0, np.int64))
+            if trace is not None and trace.enabled:
+                trace.record("obstacles.integration", np.array([0], np.int8),
+                             stage="obstacles", metadata={
+                                 "integrated": False, "reason": "stale floor"})
             return {"integrated": False, "obstacle_cells": 0, "floor_cells": 0,
                     "danger_cells": 0, "far_hints": 0, "carved_cells": 0,
                     "traversed_cells": traversed}
         s = self.settings
         p_cam, sample_rows, cols = sample_points(
             result, s["sample_stride"], s["min_range_m"],
-            s["far_hint_range_m"], min_confidence=1)
+            s["far_hint_range_m"], min_confidence=1, trace=trace,
+            trace_name="obstacles.sample")
         self._recent_obstacles[self._history_index] = 0
         self._recent_floor[self._history_index] = 0
         self._history_index = (self._history_index + 1) % len(self._recent_obstacles)
@@ -364,6 +377,10 @@ class ObstacleMap:
         if len(p_cam) == 0:
             traversed = self._clear_traversed_to_unknown(
                 pose, timestamp_s, np.empty(0, np.int64))
+            if trace is not None and trace.enabled:
+                trace.record("obstacles.integration", np.array([1], np.int8),
+                             stage="obstacles", metadata={
+                                 "integrated": True, "points": 0})
             return {"integrated": True, "obstacle_cells": 0, "floor_cells": 0,
                     "danger_cells": 0, "far_hints": 0, "carved_cells": 0,
                     "traversed_cells": traversed}
@@ -375,14 +392,16 @@ class ObstacleMap:
         min_h = np.maximum(s["obstacle_min_height_m"],
                            s["obstacle_sigma_multiplier"] * sigma_z)
         trusted = p_cam[:, 2] <= s["max_range_m"]
-        obstacle = solid & trusted & (h >= min_h) & (h <= s["obstacle_max_height_m"])
+        obstacle_raw = solid & trusted & (h >= min_h) & (h <= s["obstacle_max_height_m"])
+        obstacle = obstacle_raw
         obstacle = self._suppress_flat_obstacle_fragments(
             obstacle, h, sample_rows, cols, result.disparity.shape)
         floor_point = solid & trusted & (np.abs(h) <= s["floor_height_tol_m"])
         weak_floor_point = ~solid & trusted & (np.abs(h) <= s["floor_height_tol_m"])
         danger_threshold = np.maximum(s["hole_min_below_m"],
                                       s["danger_sigma_multiplier"] * sigma_z)
-        danger = solid & trusted & (h <= -danger_threshold)
+        danger_raw = solid & trusted & (h <= -danger_threshold)
+        danger = danger_raw
         danger = self._retain_supported_dropoffs(
             danger, sample_rows, cols, result.disparity.shape)
         far_hints = int(np.count_nonzero(solid & ~trusted & (h >= min_h) &
@@ -392,6 +411,35 @@ class ObstacleMap:
         iz = np.floor((z_world - self.origin_z_m) / self.cell_m).astype(np.int32)
         inside = (ix >= 0) & (ix < self.side) & (iz >= 0) & (iz < self.side)
         flat = iz * self.side + ix
+        if trace is not None and trace.enabled:
+            source = np.column_stack((sample_rows, cols))
+            point_reasons = np.zeros(len(p_cam), np.uint32)
+            point_reasons[~solid] |= int(RejectionReason.LOW_TEXTURE)
+            point_reasons[~trusted] |= int(RejectionReason.FAR_HINT)
+            point_reasons[solid & trusted & ~obstacle_raw & ~danger_raw] |= (
+                int(RejectionReason.OBSTACLE_HEIGHT_REJECTED))
+            point_reasons[obstacle_raw & ~obstacle] |= int(RejectionReason.ARTIFACT_REJECTED)
+            point_reasons[danger_raw & ~danger] |= int(RejectionReason.UNSUPPORTED_DROPOFF)
+            point_reasons[~inside] |= int(RejectionReason.OUTSIDE_MAP)
+            trace.record("obstacles.points.camera", p_cam, stage="obstacles",
+                         accepted=np.ones(len(p_cam), bool),
+                         rejection_reason=point_reasons,
+                         source_indices=source, coordinate_frame="camera")
+            trace.record("obstacles.points.gravity", p_grav, stage="obstacles",
+                         accepted=np.ones(len(p_grav), bool),
+                         rejection_reason=point_reasons,
+                         source_indices=source, coordinate_frame="gravity")
+            trace.record("obstacles.points.world", np.column_stack((x_world, z_world, h)),
+                         stage="obstacles", accepted=np.ones(len(p_grav), bool),
+                         rejection_reason=point_reasons, source_indices=source,
+                         coordinate_frame="world_xz")
+            trace.record("obstacles.classification",
+                         np.column_stack((h, sigma_z, min_h, danger_threshold)),
+                         stage="obstacles", accepted=obstacle | danger,
+                         rejection_reason=point_reasons, source_indices=source,
+                         coordinate_frame="gravity",
+                         metadata={"columns": ("height_m", "sigma_z", "min_obstacle_height_m",
+                                                "danger_threshold_m")})
         obs_flat = np.unique(flat[inside & obstacle])
         # Several independent solid pixels in the same cell constitute a
         # stronger floor observation than a single boundary/noise pixel.
@@ -425,6 +473,15 @@ class ObstacleMap:
             # confirms an obstacle, the normal obstacle-over-floor behavior
             # resumes.
             self.floor_hits.ravel()[obs_flat[confirmed]] *= 0.5
+            if trace is not None and trace.enabled:
+                trace.record("obstacles.edge_weights", confidence, stage="obstacles",
+                             accepted=np.ones(len(confidence), bool),
+                             rejection_reason=np.full(len(confidence),
+                                                      int(RejectionReason.EDGE_WEIGHTED),
+                                                      np.uint32),
+                             source_indices=np.column_stack((
+                                 sample_rows[inside & obstacle], cols[inside & obstacle])),
+                             metadata={"image_width": int(result.disparity.shape[1])})
         if len(floor_flat):
             dense = floor_counts[floor_flat] >= s["floor_dense_min_samples"]
             solid_cells = floor_counts[floor_flat] > 0
@@ -470,6 +527,27 @@ class ObstacleMap:
         confirmed = obs_flat[(self.hits.ravel()[obs_flat] >=
                               s["obstacle_evidence_required"]) & height_supported]
         self._remember_obstacles(confirmed, timestamp_s)
+        if trace is not None and trace.enabled:
+            trace.record("obstacles.points.cells", np.column_stack((ix, iz, flat)),
+                         stage="obstacles", accepted=inside,
+                         rejection_reason=np.where(
+                             inside, 0, int(RejectionReason.OUTSIDE_MAP)).astype(np.uint32),
+                         source_indices=np.column_stack((sample_rows, cols)),
+                         coordinate_frame="map_cell")
+            trace.record("obstacles.evidence", np.stack((
+                self.hits, self.floor_hits, self.danger_hits,
+                self.min_height, self.max_height)), stage="obstacles",
+                         coordinate_frame="map_cell")
+            trace.record("obstacles.state_grid", self.state_grid(), stage="obstacles",
+                         coordinate_frame="map_cell")
+            trace.record("obstacles.integration", np.array([1], np.int8),
+                         stage="obstacles", metadata={
+                             "integrated": True,
+                             "points": int(len(p_cam)),
+                             "obstacle_cells": int(len(obs_flat)),
+                             "floor_cells": int(len(floor_flat)),
+                             "danger_cells": int(len(danger_flat)),
+                             "far_hints": int(far_hints)})
         return {"integrated": True, "obstacle_cells": len(obs_flat),
                 "floor_cells": len(floor_flat), "danger_cells": len(danger_flat),
                 "far_hints": far_hints, "carved_cells": carved_cells,

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .map_geometry import gravity_rotation, sample_points
+from .trace import ComputeTrace
 
 
 @dataclass(frozen=True)
@@ -27,13 +28,16 @@ class GroundPlaneEstimator:
         self._height = None
         self._last_good_s = None
 
-    def _estimate_from_prior(self, points):
+    def _estimate_from_prior(self, points, trace: ComputeTrace | None = None):
         """Refit a spatially spread floor patch despite periodic stereo aliases."""
         s = self.settings
         if self._normal is None or self._height is None:
             return None
         near = points[np.abs(points @ self._normal + self._height) <=
                       s["floor_prior_band_m"]].astype(np.float64)
+        if trace is not None and trace.enabled:
+            trace.record("floor.prior.band_points", near, stage="floor",
+                         coordinate_frame="camera")
         if len(near) < s["floor_prior_min_inliers"]:
             return None
         if (np.ptp(near[:, 0]) < s["floor_prior_min_span_x_m"] or
@@ -51,6 +55,11 @@ class GroundPlaneEstimator:
                 s["floor_prior_min_fraction"] * len(points)):
             return None
         support = points[inlier]
+        if trace is not None and trace.enabled:
+            trace.record("floor.prior.inliers", support, stage="floor",
+                         accepted=np.ones(len(support), bool),
+                         rejection_reason=np.zeros(len(support), np.uint32),
+                         coordinate_frame="camera")
         if (np.ptp(support[:, 0]) < s["floor_prior_min_span_x_m"] or
                 np.ptp(support[:, 2]) < s["floor_prior_min_span_z_m"]):
             return None
@@ -61,14 +70,17 @@ class GroundPlaneEstimator:
             return None
         return normal, height, count
 
-    def _estimate(self, points):
+    def _estimate(self, points, trace: ComputeTrace | None = None):
         s = self.settings
         if len(points) < s["floor_min_inliers"]:
             return None
         if len(points) > s["floor_ransac_samples"]:
             indices = self._rng.choice(len(points), s["floor_ransac_samples"], replace=False)
             points = points[indices]
-        guided = self._estimate_from_prior(points)
+        if trace is not None and trace.enabled:
+            trace.record("floor.ransac.points", points, stage="floor",
+                         coordinate_frame="camera")
+        guided = self._estimate_from_prior(points, trace=trace)
         triplets = self._rng.integers(0, len(points), (s["floor_iterations"], 3))
         triples = points[triplets].astype(np.float64)
         normals = np.cross(triples[:, 1] - triples[:, 0], triples[:, 2] - triples[:, 0])
@@ -94,6 +106,12 @@ class GroundPlaneEstimator:
         best = int(np.argmax(counts + 0.01 * heights))
         inliers = distance[:, best] <= s["floor_inlier_m"]
         count = int(np.count_nonzero(inliers))
+        if trace is not None and trace.enabled:
+            trace.record("floor.ransac.inliers", points[inliers], stage="floor",
+                         accepted=np.ones(count, bool),
+                         rejection_reason=np.zeros(count, np.uint32),
+                         coordinate_frame="camera",
+                         metadata={"count": count})
         if count < s["floor_min_inliers"] or count < s["floor_min_fraction"] * len(points):
             return guided
         subset = points[inliers].astype(np.float64)
@@ -107,15 +125,23 @@ class GroundPlaneEstimator:
                 not s["floor_min_height_m"] <= height <= s["floor_max_height_m"]):
             return guided
         refined_count = int(np.count_nonzero(np.abs(points @ normal + height) <= s["floor_inlier_m"]))
+        if trace is not None and trace.enabled:
+            refined = points[np.abs(points @ normal + height) <= s["floor_inlier_m"]]
+            trace.record("floor.refined.inliers", refined, stage="floor",
+                         accepted=np.ones(len(refined), bool),
+                         rejection_reason=np.zeros(len(refined), np.uint32),
+                         coordinate_frame="camera",
+                         metadata={"count": refined_count})
         return normal, height, refined_count
 
-    def fit(self, result, timestamp_s):
+    def fit(self, result, timestamp_s, trace: ComputeTrace | None = None):
         s = self.settings
         row_start = int(result.disparity.shape[0] * s["floor_image_start_fraction"])
         points, _, _ = sample_points(result, s["sample_stride"],
                                      s["floor_min_range_m"], s["floor_max_range_m"],
-                                     row_start=row_start)
-        estimate = self._estimate(points)
+                                     row_start=row_start, trace=trace,
+                                     trace_name="floor.sample")
+        estimate = self._estimate(points, trace=trace)
         fresh = estimate is not None
         inliers = 0
         if fresh:
@@ -131,6 +157,15 @@ class GroundPlaneEstimator:
                    max(0.0, timestamp_s - self._last_good_s))
         usable = self._normal is not None and stale_s <= s["floor_stale_s"]
         rotation = gravity_rotation(self._normal) if usable else None
+        if trace is not None and trace.enabled:
+            estimate_values = (np.array([*self._normal, self._height], np.float64)
+                               if usable else np.full(4, np.nan, np.float64))
+            trace.record("floor.estimate", estimate_values, stage="floor",
+                         coordinate_frame="camera",
+                         metadata={"fresh": bool(fresh), "usable": bool(usable),
+                                   "stale_s": float(stale_s),
+                                   "inliers": int(inliers),
+                                   "candidates": int(len(points))})
         return FloorEstimate(self._normal if usable else None,
                              self._height if usable else None, rotation,
                              fresh, usable, stale_s, inliers, len(points))

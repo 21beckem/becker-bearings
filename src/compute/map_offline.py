@@ -19,6 +19,7 @@ from module.map_view import render_map
 from module.obstacle_map import ObstacleMap
 from module.pose_tracker import PoseTracker
 from module.recorded_camera_feed_sequential import CameraFeed
+from module.trace import ComputeTrace
 
 
 ROOT = Path(__file__).resolve().parent
@@ -146,7 +147,8 @@ def _fixture_checkpoint(path, config, metadata, frames):
                             if early_timed else None), "checks": checks}
 
 
-def run_recording(path, config, output_root=None, debug_interval_s=None):
+def run_recording(path, config, output_root=None, debug_interval_s=None,
+                  trace_enabled=False):
     path = Path(path).resolve()
     output_root = Path(output_root or config["map"]["output_dir"])
     relative = path.relative_to(ROOT) if path.is_relative_to(ROOT) else Path(path.name)
@@ -203,16 +205,23 @@ def run_recording(path, config, output_root=None, debug_interval_s=None):
                     first_source_ms = source_ms
                 timestamp_s = max(0.0, (source_ms - first_source_ms) / 1000)
                 last_t = timestamp_s
+                trace = ComputeTrace(index, timestamp_s, trace_enabled)
 
                 start = time.perf_counter()
-                result = depth.compute(left, right)
+                result = (depth.compute(left, right, trace=trace)
+                          if trace_enabled else depth.compute(left, right))
                 depth_ms = (time.perf_counter() - start) * 1000
                 start = time.perf_counter()
-                floor = ground.fit(result, timestamp_s)
-                pose = tracker.update(result, floor, timestamp_s)
+                floor = (ground.fit(result, timestamp_s, trace=trace)
+                         if trace_enabled else ground.fit(result, timestamp_s))
+                pose = (tracker.update(result, floor, timestamp_s, trace=trace)
+                        if trace_enabled else tracker.update(result, floor, timestamp_s))
                 if tracker.reset_map or tracker.loop_closure:
                     grid.reset_local(tracker.map_epoch)
-                integration = grid.integrate(result, floor, pose, timestamp_s)
+                integration = (grid.integrate(result, floor, pose, timestamp_s,
+                                              trace=trace)
+                               if trace_enabled else
+                               grid.integrate(result, floor, pose, timestamp_s))
                 mapping_ms = (time.perf_counter() - start) * 1000
                 if integration["integrated"] and not pose.tracking_ok:
                     safety_ok = False
