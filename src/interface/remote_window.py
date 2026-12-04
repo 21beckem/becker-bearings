@@ -352,7 +352,7 @@ class RemoteWindowServer(QObject):
 
     command_received = Signal(object)
 
-    def __init__(self, port=8765, bind_host=None, token=None, parent=None):
+    def __init__(self, port=1022, bind_host=None, token=None, parent=None):
         super().__init__(parent)
         self.port = int(port)
         self.bind_host = bind_host

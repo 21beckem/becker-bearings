@@ -8,9 +8,16 @@ if not exist .venv (
     echo .venv already exists. Skipping creation.
 )
 
-:: Optional: Activate the virtual environment
+:: Activate the virtual environment
 echo Activating virtual environment...
 call .venv\Scripts\activate.bat
 
 echo Checking for missing packages...
 python src/requirements.py
+
+if not exist src\compute\models (
+    echo Models directory not found. Creating models directory...
+    python src/compute/download_models.py
+) else (
+    echo Models directory already exists. Skipping creation.
+)
