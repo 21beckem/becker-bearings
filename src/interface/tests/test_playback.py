@@ -37,6 +37,22 @@ class PlaybackTests(unittest.TestCase):
         finally:
             store.close()
 
+    def test_finished_timeline_preserves_a_historical_cursor(self):
+        timeline = PlaybackTimeline(recording=True)
+        timeline.append(0)
+        timeline.append(1)
+        timeline.append(2)
+        timeline.pause()
+        timeline.seek(1)
+
+        timeline.mark_finished()
+        timeline.mark_finished()
+
+        self.assertTrue(timeline.finished)
+        self.assertFalse(timeline.playing)
+        self.assertEqual(timeline.cursor, 1)
+        self.assertEqual(timeline.high_water, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

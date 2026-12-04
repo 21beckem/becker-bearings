@@ -36,6 +36,23 @@ Arguments may be passed through to the application. By default it replays the
 configured stereo recording; use `begin.bat --camera` for the physical stereo
 camera or `begin.bat --recording <name>` to choose a recording.
 
+## LAN remote window
+
+Use `begin.bat --remote` to serve one authenticated browser view of the Qt
+window to another device on the same local network. The console prints one URL
+for the host laptop and another for the same Wi-Fi network. Use the
+`127.0.0.1` URL on the host laptop and the private Wi-Fi URL on the other
+device. The browser receives JPEG frames made with `ScreenShell.grab()` and sends mouse, touch,
+wheel, and keyboard events back to the Qt window. No audio is streamed and no
+second browser UI is maintained.
+
+The service is intended for a trusted private Wi-Fi network. It is not an
+internet relay. Only one browser client can control the window at a time. The
+remote server can use another port with `begin.bat --remote --remote-port 8766`.
+
+The Wi-Fi URL is also printed as an ASCII QR code for scanning from a phone.
+Run `src/requirements.py` once if the QR dependency is not installed yet.
+
 When a recording is selected, the playback bar can pause the virtual camera
 clock and browse the processed-frame history. The slider cannot move beyond the
 newest frame that compute has processed. Play resumes the recording at the

@@ -44,6 +44,14 @@ def main(argv=None):
                         help="write detailed input/menu/speech diagnostics to this file")
     parser.add_argument("--screen-only", action="store_true",
                         help="disable the physical tactile grip")
+    parser.add_argument(
+        "--remote", action="store_true",
+        help="serve one LAN-only browser view of the developer window",
+    )
+    parser.add_argument(
+        "--remote-port", type=int, default=8765,
+        help="TCP port for the LAN remote window (default: 8765)",
+    )
     args = parser.parse_args(argv)
 
     if args.debug_log:
@@ -86,11 +94,12 @@ def main(argv=None):
     controller.start(initial_lens)
 
     svg_path = Path(__file__).resolve().parents[1] / "assets" / "grip.svg"
+    worker.start()
     window = ScreenShell(
         controller, worker, svg_path, hand_input,
         depth_view=args.depth_view, recording=recording_mode,
+        remote_port=args.remote_port if args.remote else None,
     )
-    worker.start()
     window.show()
     application.aboutToQuit.connect(controller.close)
     return application.exec()

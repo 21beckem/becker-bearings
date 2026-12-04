@@ -149,6 +149,10 @@ class PointCloudPanel(QWidget):
             # Until a usable floor is available, show a conventional Y-up
             # camera frame while retaining the live data.
             display_points[:, 1] *= -1
+        # The fixed top-down GL camera presents its X axis right-to-left.
+        # Reverse it at the display boundary so the cloud has the same
+        # left/right orientation as the source disparity image.
+        display_points[:, 0] *= -1
         colors = self._colors(result, disparity, confidence, intensity)
         self._scatter.setData(pos=display_points, color=colors)
         self._last_points = display_points
@@ -250,6 +254,10 @@ class PointCloudPanel(QWidget):
             # ObstacleMap records (world X, world Z, height), while the viewer
             # expects (X, height, forward Z).
             points = points[:, (0, 2, 1)]
+        # The fixed top-down GL camera presents the viewer's X axis
+        # right-to-left. Keep every X-right coordinate frame aligned with the
+        # image panels and with the live cloud above.
+        points[:, 0] *= -1.0
         return points
 
     def _clear_points(self, message):

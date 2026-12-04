@@ -17,7 +17,8 @@ REQUIRED_PACKAGES = {
     'pyqtgraph': 'pyqtgraph',
     'OpenGL': 'PyOpenGL',
     'PySide6': 'PySide6',
-    'pyttsx3': 'pyttsx3'
+    'pyttsx3': 'pyttsx3',
+    'qrcode': 'qrcode',
 }
 
 if (sys.platform.startswith('win')):

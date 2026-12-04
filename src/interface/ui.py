@@ -13,8 +13,13 @@ from compute.module.map_view import (
 )
 
 try:
-    from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-    from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+    from PySide6.QtCore import (
+        QBuffer, QEvent, QIODevice, QPoint, QPointF, QRectF, Qt, QTimer,
+    )
+    from PySide6.QtGui import (
+        QColor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPen,
+        QPixmap, QShortcut, QWheelEvent,
+    )
     from PySide6.QtSvg import QSvgRenderer
     from PySide6.QtWidgets import (
         QApplication, QAbstractItemView, QGridLayout, QHBoxLayout, QHeaderView,
@@ -31,6 +36,7 @@ from .grip_svg import read_grip_points
 from .debug import debug
 from .point_cloud_view import PointCloudPanel
 from .playback import PlaybackTimeline
+from .remote_window import RemoteWindowServer, print_qr_code
 
 
 def _image_to_pixmap(image):
@@ -491,7 +497,7 @@ class StatsPanel(QLabel):
 
 class ScreenShell(QMainWindow):
     def __init__(self, controller, worker, svg_path, hand_input,
-                 depth_view="disparity", recording=False):
+                 depth_view="disparity", recording=False, remote_port=None):
         super().__init__()
         self.controller = controller
         self.worker = worker
@@ -506,6 +512,10 @@ class ScreenShell(QMainWindow):
         self._scrubbing = False
         self._replaying_history = False
         self._replay_deadline = None
+        self._playback_paused = False
+        self.remote_server = None
+        self.remote_timer = None
+        self._remote_mouse_target = None
         self.setWindowTitle("Becker Bearings | tactile lens development UI")
         self.resize(1400, 1000)
 
@@ -601,10 +611,178 @@ class ScreenShell(QMainWindow):
             shortcut = QShortcut(QKeySequence("L"), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
             shortcut.activated.connect(self._step_forward)
+        if remote_port is not None:
+            self.remote_server = RemoteWindowServer(port=remote_port, parent=self)
+            self.remote_server.command_received.connect(self._handle_remote_command)
+            remote_url = self.remote_server.start()
+            self.remote_timer = QTimer(self)
+            self.remote_timer.timeout.connect(self._publish_remote_frame)
+            self.remote_timer.start(100)
+            print(f"Remote window: {remote_url}")
+            print_qr_code(remote_url)
 
     def _adjust_point_size(self, delta):
         size = self.depth_views.adjust_point_size(delta)
         debug("ui_point_size size=%s", size)
+
+    def _publish_remote_frame(self):
+        if self.remote_server is None or not self.remote_server.has_client:
+            return
+        pixmap = self.grab()
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        if not pixmap.save(buffer, "JPEG", 75):
+            return
+        self.remote_server.publish_frame(
+            bytes(buffer.data()), self.width(), self.height()
+        )
+
+    @staticmethod
+    def _remote_mouse_button(button):
+        return {
+            0: Qt.MouseButton.LeftButton,
+            1: Qt.MouseButton.MiddleButton,
+            2: Qt.MouseButton.RightButton,
+        }.get(int(button), Qt.MouseButton.NoButton)
+
+    @staticmethod
+    def _remote_mouse_buttons(buttons):
+        buttons = int(buttons or 0)
+        result = Qt.MouseButton.NoButton
+        if buttons & 1:
+            result |= Qt.MouseButton.LeftButton
+        if buttons & 2:
+            result |= Qt.MouseButton.RightButton
+        if buttons & 4:
+            result |= Qt.MouseButton.MiddleButton
+        return result
+
+    @staticmethod
+    def _remote_modifiers(event):
+        modifiers = Qt.KeyboardModifier.NoModifier
+        if event.get("ctrl"):
+            modifiers |= Qt.KeyboardModifier.ControlModifier
+        if event.get("alt"):
+            modifiers |= Qt.KeyboardModifier.AltModifier
+        if event.get("shift"):
+            modifiers |= Qt.KeyboardModifier.ShiftModifier
+        if event.get("meta"):
+            modifiers |= Qt.KeyboardModifier.MetaModifier
+        return modifiers
+
+    def _remote_position(self, event):
+        x = max(0.0, min(1.0, float(event.get("x", 0.0)))) * self.width()
+        y = max(0.0, min(1.0, float(event.get("y", 0.0)))) * self.height()
+        return QPointF(x, y)
+
+    def _remote_target(self, position, dragging=False):
+        if dragging and self._remote_mouse_target is not None:
+            return self._remote_mouse_target
+        target = self.childAt(int(position.x()), int(position.y()))
+        return target if target is not None else self
+
+    def _send_remote_mouse(self, event):
+        kind = event.get("kind")
+        position = self._remote_position(event)
+        dragging = bool(event.get("buttons", 0)) or kind == "mouse_up"
+        target = self._remote_target(position, dragging=dragging)
+        local = target.mapFrom(self, position.toPoint())
+        local_f = QPointF(local)
+        global_f = QPointF(target.mapToGlobal(local))
+        buttons = self._remote_mouse_buttons(event.get("buttons", 0))
+        button = self._remote_mouse_button(event.get("button", -1))
+        event_type = {
+            "mouse_down": QEvent.Type.MouseButtonPress,
+            "mouse_move": QEvent.Type.MouseMove,
+            "mouse_up": QEvent.Type.MouseButtonRelease,
+        }.get(kind)
+        if event_type is None:
+            return
+        if kind == "mouse_down":
+            buttons |= button
+            self._remote_mouse_target = target
+        qt_event = QMouseEvent(
+            event_type, local_f, global_f, button, buttons,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(target, qt_event)
+        if kind == "mouse_up":
+            self._remote_mouse_target = None
+
+    @staticmethod
+    def _remote_key(event):
+        code = str(event.get("code", ""))
+        keys = {
+            "ArrowUp": Qt.Key.Key_Up,
+            "ArrowDown": Qt.Key.Key_Down,
+            "ArrowLeft": Qt.Key.Key_Left,
+            "ArrowRight": Qt.Key.Key_Right,
+            "Space": Qt.Key.Key_Space,
+            "Enter": Qt.Key.Key_Return,
+            "NumpadEnter": Qt.Key.Key_Enter,
+            "BracketLeft": Qt.Key.Key_BracketLeft,
+            "BracketRight": Qt.Key.Key_BracketRight,
+            "Minus": Qt.Key.Key_Minus,
+            "Equal": Qt.Key.Key_Equal,
+            "Escape": Qt.Key.Key_Escape,
+            "Backspace": Qt.Key.Key_Backspace,
+            "Tab": Qt.Key.Key_Tab,
+            "Delete": Qt.Key.Key_Delete,
+        }
+        if code in keys:
+            return keys[code]
+        if code.startswith("Key") and len(code) == 4:
+            return getattr(Qt.Key, f"Key_{code[-1].upper()}", Qt.Key.Key_unknown)
+        if code.startswith("Digit") and len(code) == 6:
+            return getattr(Qt.Key, f"Key_{code[-1]}", Qt.Key.Key_unknown)
+        return Qt.Key.Key_unknown
+
+    def _send_remote_key(self, event):
+        key = self._remote_key(event)
+        if key == Qt.Key.Key_unknown:
+            return
+        target = QApplication.focusWidget()
+        if target is None or not self.isAncestorOf(target):
+            target = self
+        event_type = (QEvent.Type.KeyPress if event.get("kind") == "key_down"
+                      else QEvent.Type.KeyRelease)
+        qt_event = QKeyEvent(
+            event_type, key, self._remote_modifiers(event),
+            str(event.get("key", "")), bool(event.get("repeat", False)), 1,
+        )
+        QApplication.sendEvent(target, qt_event)
+
+    def _send_remote_wheel(self, event):
+        position = self._remote_position(event)
+        target = self._remote_target(position)
+        local = target.mapFrom(self, position.toPoint())
+        local_f = QPointF(local)
+        global_f = QPointF(target.mapToGlobal(local))
+        delta_x = int(float(event.get("delta_x", 0.0)))
+        delta_y = int(float(event.get("delta_y", 0.0)))
+        qt_event = QWheelEvent(
+            local_f, global_f, QPoint(delta_x, delta_y), QPoint(delta_x, delta_y),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollUpdate, False,
+        )
+        QApplication.sendEvent(target, qt_event)
+
+    def _handle_remote_command(self, command):
+        if not isinstance(command, dict) or command.get("type") != "input":
+            return
+        event = command.get("event")
+        if not isinstance(event, dict):
+            return
+        try:
+            kind = event.get("kind")
+            if kind in ("mouse_down", "mouse_move", "mouse_up"):
+                self._send_remote_mouse(event)
+            elif kind in ("key_down", "key_up"):
+                self._send_remote_key(event)
+            elif kind == "wheel":
+                self._send_remote_wheel(event)
+        except (TypeError, ValueError, OverflowError):
+            debug("remote_input_invalid event=%r", event)
 
     def keyPressEvent(self, event):
         key = event.key()
@@ -635,14 +813,21 @@ class ScreenShell(QMainWindow):
     def _toggle_playback(self):
         if not self._recording:
             return
-        if self._timeline.playing or self._replaying_history:
+        if self._replaying_history or not self._playback_paused:
             self._replaying_history = False
             self._replay_deadline = None
             self._timeline.pause()
             self.worker.pause()
+            self._playback_paused = True
             self._clear_hand_input()
             self._playback_button.setText("Play")
             return
+        if self._timeline.finished and self._timeline.cursor >= self._timeline.high_water:
+            self._timeline.pause()
+            self._playback_paused = True
+            self._playback_button.setText("Play")
+            return
+        self._playback_paused = False
         if self._timeline.cursor < self._timeline.high_water:
             self._replaying_history = True
             self._timeline.play()
@@ -661,6 +846,7 @@ class ScreenShell(QMainWindow):
         self._replay_deadline = None
         self._timeline.pause()
         self.worker.pause()
+        self._playback_paused = True
         self._clear_hand_input()
         self._playback_button.setText("Play")
 
@@ -672,6 +858,7 @@ class ScreenShell(QMainWindow):
         self._replay_deadline = None
         self._timeline.pause()
         self.worker.pause()
+        self._playback_paused = True
         self._clear_hand_input()
         self._playback_button.setText("Play")
 
@@ -739,7 +926,13 @@ class ScreenShell(QMainWindow):
         if self._timeline.cursor >= self._timeline.high_water:
             self._replaying_history = False
             self._follow_head = True
-            self.worker.resume()
+            if self._timeline.finished:
+                self._timeline.pause()
+                self._playback_paused = True
+                self._playback_button.setText("Play")
+            else:
+                self._playback_paused = False
+                self.worker.resume()
             return
         now = monotonic()
         if self._replay_deadline is not None and now < self._replay_deadline:
@@ -810,11 +1003,13 @@ class ScreenShell(QMainWindow):
         if snapshot is None:
             if self.worker.finished:
                 if self._recording:
-                    self._timeline.mark_finished()
-                    self._playback_button.setText("Play")
-                    self._playback_status.setText(
-                        f"Recording finished at frame {self._timeline.high_water}"
-                    )
+                    if not self._timeline.finished:
+                        self._timeline.mark_finished()
+                        self._playback_paused = True
+                        self._playback_button.setText("Play")
+                        self._playback_status.setText(
+                            f"Recording finished at frame {self._timeline.high_water}"
+                        )
                 else:
                     self.header.setText("Compute finished")
                     self.timer.stop()
@@ -837,6 +1032,10 @@ class ScreenShell(QMainWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
+        if self.remote_timer is not None:
+            self.remote_timer.stop()
+        if self.remote_server is not None:
+            self.remote_server.stop()
         self.worker.stop()
         self.controller.close()
         self.worker.runtime.finish()

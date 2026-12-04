@@ -121,8 +121,10 @@ class PlaybackTimeline:
             self.playing = True
 
     def mark_finished(self):
+        was_playing = self.playing
         self.finished = True
         if self.recording:
             self.playing = False
-            self.cursor = self.high_water
+            if was_playing:
+                self.cursor = self.high_water
 
