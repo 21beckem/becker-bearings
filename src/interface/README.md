@@ -23,6 +23,16 @@ begin.bat --depth-view disparity
 begin.bat --depth-view point-cloud
 ```
 
+The **CREStereo obstacle grid** layer appears after the first background
+CREStereo result. It shows that grid alone, before OpenCV cells fill its unknown
+areas. The panel shows the source result age, and the trace metadata includes
+the source frame timestamp.
+
+The **CREStereo disparity** layer shows the disparity from that same completed
+background frame, with the same color scale as the OpenCV disparity layer.
+The **CREStereo point cloud** layer shows 3D points derived from that CREStereo
+disparity, colored by their disparity values.
+
 The point-cloud view shows the latest processed frame and preserves its camera
 view as frames arrive. In the 3D view, left-drag orbits, Ctrl+left-drag pans,
 the mouse wheel zooms, and Reset view returns to a camera-perspective view from

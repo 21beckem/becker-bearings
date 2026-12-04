@@ -19,6 +19,7 @@ REQUIRED_PACKAGES = {
     'PySide6': 'PySide6',
     'pyttsx3': 'pyttsx3',
     'qrcode': 'qrcode',
+    'onnxruntime': 'onnxruntime',
 }
 
 if (sys.platform.startswith('win')):

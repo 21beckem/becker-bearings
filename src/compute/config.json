@@ -21,7 +21,9 @@
     "block": 3,
     "scale": 0.4,
     "max_rel_err": 0.1,
-    "tex_min": 3.0
+    "tex_min": 3.0,
+    "enable_crestero": true,
+    "model": "models\\crestereo_init_iter2_240x320.onnx"
   },
   "map": {
     "size_m": 10.0,

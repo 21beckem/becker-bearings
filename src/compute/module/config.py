@@ -10,6 +10,8 @@ def load_config(path=None):
     with path.open(encoding="utf-8") as file:
         config = json.load(file)
     config["calibration"] = str((path.parent / config["calibration"]).resolve())
+    if config.get("depth", {}).get("model") is not None:
+        config["depth"]["model"] = str((path.parent / config["depth"]["model"]).resolve())
     for eye in ("left", "right"):
         config["images"][eye] = str((path.parent / config["images"][eye]).resolve())
     if config.get("camera", {}).get("recording") is not None:

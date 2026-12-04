@@ -249,6 +249,18 @@ print(snapshot.trace.names)
 points = snapshot.trace.get("obstacles.points.camera")
 ```
 
+The runtime uses the OpenCV disparity result for every pose update and the
+current-frame disparity view. In parallel, one CREStereo job at a time fits its
+own floor and integrates an independent obstacle grid using the OpenCV pose
+captured for that frame. Busy jobs cause new CREStereo candidates to be skipped,
+without delaying the main pipeline. The snapshot map gives known CREStereo
+cells priority in world coordinates and fills its unknown cells from the OpenCV
+map. A pose-map reset clears the CREStereo overlay until a new job completes.
+`depth.model` is resolved relative to `config.json`; `depth.threads` may limit
+CREStereo CPU use (the default is half the available logical cores). Set
+`depth.enable_crestero` to `false` to disable the background mapper and its
+map overlay entirely.
+
 Trace layers are read-only copies. Point layers retain source row/column indices and
 use `RejectionReason` bitmasks where available. Every recorded layer also declares
 its supported presentation mode (`image`, `point-cloud`, or `info`) at the

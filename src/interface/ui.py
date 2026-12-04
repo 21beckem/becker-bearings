@@ -9,7 +9,7 @@ import numpy as np
 from compute.module.image_tools import ImageTools
 from compute.module.trace import TraceDisplayMode
 from compute.module.map_view import (
-    render_best_guess_navigator, render_finger_rays, render_map,
+    MAP_STATE_PALETTE, render_best_guess_navigator, render_finger_rays, render_map,
 )
 
 try:
@@ -84,6 +84,8 @@ def _friendly_layer_name(layer):
 
 def _trace_image(layer):
     values = np.asarray(layer.values)
+    if layer.metadata.get("color_map") == "map_states" and values.ndim == 2:
+        return np.flipud(MAP_STATE_PALETTE[values])
     if layer.metadata.get("color_map") == "disparity" and values.ndim == 2:
         max_disparity = layer.metadata.get("max_disparity")
         if max_disparity is None:
@@ -404,6 +406,8 @@ class DebugPanel(QWidget):
                 stats.extend([f"min {finite.min():.3g}", f"max {finite.max():.3g}"])
         if layer.coordinate_frame:
             stats.append(layer.coordinate_frame)
+        if "age_s" in layer.metadata:
+            stats.append(f"source age {layer.metadata['age_s']:.2f} s")
         if layer.accepted is not None:
             stats.append(f"accepted {int(np.count_nonzero(layer.accepted))}/{len(layer.accepted)}")
         return "  |  ".join(stats)

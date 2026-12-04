@@ -10,13 +10,15 @@ from .obstacle_map import ObstacleMap
 from .trace import ComputeTrace
 
 
+MAP_STATE_PALETTE = np.array([[50, 50, 50], [65, 120, 55],
+                              [40, 45, 230], [180, 40, 180],
+                              [45, 95, 125]], np.uint8)
+
+
 def render_map(grid, pixels_per_cell=3, fov_deg=46.0):
     """Return a BGR top-down image; forward world Z points toward image top."""
     states = grid.state_grid()
-    palette = np.array([[50, 50, 50], [65, 120, 55],
-                        [40, 45, 230], [180, 40, 180],
-                        [45, 95, 125]], np.uint8)
-    image = np.flipud(palette[states])
+    image = np.flipud(MAP_STATE_PALETTE[states])
     # A walked footprint is useful context, but it is still UNKNOWN unless
     # solid floor was measured. Hatch it in a distinct color rather than
     # turning it into a navigation-free cell.
