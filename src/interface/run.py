@@ -49,8 +49,8 @@ def main(argv=None):
         help="serve one LAN-only browser view of the developer window",
     )
     parser.add_argument(
-        "--remote-port", type=int, default=8765,
-        help="TCP port for the LAN remote window (default: 8765)",
+        "--remote-port", type=int, default=1022,
+        help="TCP port for the LAN remote window (default: 1022)",
     )
     args = parser.parse_args(argv)
 
