@@ -261,12 +261,29 @@ CREStereo CPU use (the default is half the available logical cores). Set
 `depth.enable_crestero` to `false` to disable the background mapper and its
 map overlay entirely.
 
+The CREStereo grid uses the same world geometry, minimum and maximum obstacle
+heights, and range limits, but trusts every valid depth pixel: it samples each
+pixel, skips the
+OpenCV stereo-artifact component and noise checks, and lets one CREStereo frame
+establish or clear a cell. The ordinary OpenCV grid keeps its configured
+filtering and multi-frame evidence rules. CREStereo can also integrate against
+its own recent, still-usable floor estimate when the current floor fit misses;
+the OpenCV grid continues to require a fresh fit.
+Before integrating a trusted CREStereo frame, the grid requires current floor
+support (`map.trusted_floor_min_cells`, default 8). If the fitted plane has no
+support in the current depth image, that frame is skipped and the previous CRE
+grid is retained instead of turning the unsupported surface into obstacles.
+
 Trace layers are read-only copies. Point layers retain source row/column indices and
 use `RejectionReason` bitmasks where available. Every recorded layer also declares
 its supported presentation mode (`image`, `point-cloud`, or `info`) at the
 `trace.record()` call, so debug viewers do not need to infer compatibility from
 array shapes. Each layer has exactly one presentation mode. `ComputeRuntime` enables tracing by default; callers that need the
 lower-overhead path can pass `trace_enabled=False`.
+When CREStereo tracing is enabled, `crestereo.classified_points` is a camera
+point cloud whose color code comes from the same per-point floor/obstacle/danger
+decision used by the trusted CREStereo grid. Its metadata contains the legend,
+thresholds, and class counts; it is independent of the final merged OpenCV map.
 
 ## Optional image and cloud exports
 

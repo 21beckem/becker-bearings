@@ -209,7 +209,9 @@ class PointCloudPanel(QWidget):
         if len(points) == 0:
             self._clear_points("0 points")
             return
-        colors = self._trace_colors(points, rejection_reason, color_values, color_max)
+        colors = self._trace_colors(
+            points, rejection_reason, color_values, color_max,
+            metadata=getattr(layer, "metadata", None))
         self._scatter.setData(pos=points, color=colors)
         self._last_points = points
         frame = getattr(layer, "coordinate_frame", None) or "unspecified frame"
@@ -269,7 +271,22 @@ class PointCloudPanel(QWidget):
         self._count.setText(message)
 
     @staticmethod
-    def _trace_colors(points, rejection_reason=None, color_values=None, color_max=None):
+    def _trace_colors(points, rejection_reason=None, color_values=None,
+                      color_max=None, metadata=None):
+        if ((metadata or {}).get("color_map") == "classification" and
+                color_values is not None and len(color_values) == len(points)):
+            palette = np.array([
+                (100, 100, 100),  # unknown/rejected
+                (45, 190, 75),    # floor
+                (235, 45, 45),    # obstacle
+                (220, 55, 190),   # danger
+                (235, 170, 35),   # far hint
+                (84, 130, 161),   # outside map
+            ], np.float32) / 255.0
+            codes = np.asarray(color_values, dtype=np.intp)
+            codes = np.clip(codes, 0, len(palette) - 1)
+            rgb = palette[codes]
+            return np.column_stack((rgb, np.ones(len(rgb), dtype=np.float32)))
         if color_values is not None and len(color_values) == len(points):
             values = np.asarray(color_values, dtype=np.float32)
             finite = np.isfinite(values)

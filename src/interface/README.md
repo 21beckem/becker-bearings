@@ -32,6 +32,17 @@ The **CREStereo disparity** layer shows the disparity from that same completed
 background frame, with the same color scale as the OpenCV disparity layer.
 The **CREStereo point cloud** layer shows 3D points derived from that CREStereo
 disparity, colored by their disparity values.
+The **CREStereo classified point cloud** uses the grid’s per-point decision:
+green is floor, red is obstacle, magenta is danger, amber is a far-range hint,
+blue-gray is outside the map, and gray is rejected or otherwise unknown.
+Its metadata includes counts and the exact height/rejection rules used for each
+class, so the colors describe the point-level interpretation rather than only
+the final cell that happened to contain a point.
+The **CREStereo floor fit** layer reports whether that frame found a fresh
+floor, the floor plane used by the grid, the fit's inlier count, and the gap
+since the previous CREStereo source frame. The **CREStereo frame integration**
+layer reports how many obstacle, floor, and danger cells that frame observed.
+These layers use the source frame timestamp shown above the Debug Panel view.
 
 The point-cloud view shows the latest processed frame and preserves its camera
 view as frames arrive. In the 3D view, left-drag orbits, Ctrl+left-drag pans,

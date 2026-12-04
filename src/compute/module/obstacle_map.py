@@ -19,12 +19,30 @@ class ObstacleMap:
     evidence; observations near the horizontal image edges contribute less.
     Bare-floor evidence accrues more slowly and cannot erase an obstacle in one
     frame. No unseen ray is carved.
+
+    ``trusted_depth`` uses single-frame evidence for the slower CREStereo
+    stream. The default retains the existing OpenCV mapping policy.
     """
 
     UNKNOWN, FREE, OBSTACLE, DANGER, REMEMBERED = range(5)
 
-    def __init__(self, config):
-        self.settings = config["map"]
+    def __init__(self, config, *, trusted_depth=False):
+        self.trusted_depth = bool(trusted_depth)
+        self.settings = (config["map"] if not self.trusted_depth else {
+            **config["map"],
+            # CREStereo supplies far fewer frames but much cleaner depth.
+            # Let one valid pixel establish a cell on its first observation.
+            "sample_stride": 1,
+            "persistence_frames": 1,
+            "persistence_required": 1,
+            "obstacle_edge_min_confidence": 1.0,
+            "obstacle_high_surface_m": 0.0,
+            "obstacle_min_vertical_span_m": 0.0,
+            "floor_dense_min_samples": 1,
+            "floor_override_required": 1,
+            "danger_min_floor_support_cells": 0,
+            "danger_evidence_required": 1.0,
+        })
         s = self.settings
         self.cell_m = float(s["cell_m"])
         self.side = int(round(s["size_m"] / self.cell_m))
@@ -110,7 +128,8 @@ class ObstacleMap:
         """Discard a drifting live grid while retaining session memory."""
         memories, evictions = self._memory_epochs, self.memory_evictions
         epoch = self._memory_epoch if epoch is None else epoch
-        fresh = ObstacleMap({"map": self.settings})
+        fresh = ObstacleMap({"map": self.settings},
+                            trusted_depth=self.trusted_depth)
         self.__dict__.update(fresh.__dict__)
         self._memory_epochs, self.memory_evictions = memories, evictions
         self._memory_epoch = epoch
@@ -382,7 +401,7 @@ class ObstacleMap:
                     "danger_cells": 0, "far_hints": 0, "carved_cells": 0,
                     "traversed_cells": 0}
         self._recenter(pose)
-        if not floor.fresh:
+        if not floor.fresh and not self.trusted_depth:
             traversed = self._clear_traversed_to_unknown(
                 pose, timestamp_s, np.empty(0, np.int64))
             if trace is not None and trace.enabled:
@@ -397,40 +416,52 @@ class ObstacleMap:
             result, s["sample_stride"], s["min_range_m"],
             s["far_hint_range_m"], min_confidence=1, trace=trace,
             trace_name="obstacles.sample")
-        self._recent_obstacles[self._history_index] = 0
-        self._recent_floor[self._history_index] = 0
-        self._history_index = (self._history_index + 1) % len(self._recent_obstacles)
-        self.integrated_frames += 1
         if len(p_cam) == 0:
-            traversed = self._clear_traversed_to_unknown(
+            if not self.trusted_depth:
+                self._recent_obstacles[self._history_index] = 0
+                self._recent_floor[self._history_index] = 0
+                self._history_index = (self._history_index + 1) % len(self._recent_obstacles)
+                self.integrated_frames += 1
+            traversed = (self._clear_traversed_to_unknown(
                 pose, timestamp_s, np.empty(0, np.int64))
+                         if not self.trusted_depth else 0)
             if trace is not None and trace.enabled:
                 trace.record("obstacles.integration", np.array([1], np.int8), display_mode="info",
                              stage="obstacles", metadata={
-                                 "integrated": True, "points": 0})
-            return {"integrated": True, "obstacle_cells": 0, "floor_cells": 0,
+                                 "integrated": not self.trusted_depth,
+                                 "points": 0,
+                                 "reason": ("no current depth support"
+                                            if self.trusted_depth else None)})
+            return {"integrated": not self.trusted_depth, "obstacle_cells": 0, "floor_cells": 0,
                     "danger_cells": 0, "far_hints": 0, "carved_cells": 0,
                     "traversed_cells": traversed}
         p_grav = camera_to_gravity(p_cam, floor.rotation_grav_cam, floor.height_m)
         h = p_grav[:, 1]
-        solid = result.confidence[sample_rows, cols] == 2
+        solid = (result.confidence[sample_rows, cols] > 0 if self.trusted_depth
+                 else result.confidence[sample_rows, cols] == 2)
         f_times_b = float(result.Q[2, 3] / result.Q[3, 2])
         sigma_z = s["disparity_noise_px"] * p_cam[:, 2] ** 2 / f_times_b
-        min_h = np.maximum(s["obstacle_min_height_m"],
-                           s["obstacle_sigma_multiplier"] * sigma_z)
+        min_h = (np.full_like(sigma_z, s["obstacle_min_height_m"])
+                 if self.trusted_depth else
+                 np.maximum(s["obstacle_min_height_m"],
+                            s["obstacle_sigma_multiplier"] * sigma_z))
         trusted = p_cam[:, 2] <= s["max_range_m"]
         obstacle_raw = solid & trusted & (h >= min_h) & (h <= s["obstacle_max_height_m"])
         obstacle = obstacle_raw
-        obstacle = self._suppress_flat_obstacle_fragments(
-            obstacle, h, sample_rows, cols, result.disparity.shape)
+        if not self.trusted_depth:
+            obstacle = self._suppress_flat_obstacle_fragments(
+                obstacle, h, sample_rows, cols, result.disparity.shape)
         floor_point = solid & trusted & (np.abs(h) <= s["floor_height_tol_m"])
         weak_floor_point = ~solid & trusted & (np.abs(h) <= s["floor_height_tol_m"])
-        danger_threshold = np.maximum(s["hole_min_below_m"],
-                                      s["danger_sigma_multiplier"] * sigma_z)
+        danger_threshold = (np.full_like(sigma_z, s["hole_min_below_m"])
+                            if self.trusted_depth else
+                            np.maximum(s["hole_min_below_m"],
+                                       s["danger_sigma_multiplier"] * sigma_z))
         danger_raw = solid & trusted & (h <= -danger_threshold)
         danger = danger_raw
-        danger = self._retain_supported_dropoffs(
-            danger, sample_rows, cols, result.disparity.shape)
+        if not self.trusted_depth:
+            danger = self._retain_supported_dropoffs(
+                danger, sample_rows, cols, result.disparity.shape)
         far_hints = int(np.count_nonzero(solid & ~trusted & (h >= min_h) &
                                           (h <= s["obstacle_max_height_m"])))
         x_world, z_world = gravity_to_world_xz(p_grav, pose)
@@ -478,6 +509,27 @@ class ObstacleMap:
         danger_flat = np.unique(flat[inside & danger])
         floor_flat = np.setdiff1d(floor_flat, np.union1d(obs_flat, danger_flat),
                                   assume_unique=True)
+        if (self.trusted_depth and
+                len(floor_flat) < s.get("trusted_floor_min_cells", 1)):
+            if trace is not None and trace.enabled:
+                trace.record(
+                    "obstacles.integration", np.array([0], np.int8),
+                    display_mode="info", stage="obstacles", metadata={
+                        "integrated": False,
+                        "reason": "insufficient current floor support",
+                        "floor_cells": int(len(floor_flat)),
+                        "required_floor_cells": int(
+                            s.get("trusted_floor_min_cells", 1)),
+                        "candidate_obstacle_cells": int(len(obs_flat)),
+                    })
+            return {"integrated": False, "obstacle_cells": 0,
+                    "floor_cells": int(len(floor_flat)), "danger_cells": 0,
+                    "far_hints": far_hints, "carved_cells": 0,
+                    "traversed_cells": 0}
+        self._recent_obstacles[self._history_index] = 0
+        self._recent_floor[self._history_index] = 0
+        self._history_index = (self._history_index + 1) % len(self._recent_obstacles)
+        self.integrated_frames += 1
         if np.count_nonzero(floor_counts[floor_flat]) < s["danger_min_floor_support_cells"]:
             danger_flat = danger_flat[:0]
         if len(obs_flat):

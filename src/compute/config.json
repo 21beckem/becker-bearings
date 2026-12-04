@@ -87,6 +87,7 @@
     "floor_dense_min_samples": 3,
     "floor_override_required": 3,
     "floor_evidence_required": 1.0,
+    "trusted_floor_min_cells": 8,
     "ray_bearing_bins": 64,
     "ray_height_margin_m": 0.06,
     "ray_clear_obstacle_per_frame": 1.0,

@@ -406,8 +406,12 @@ class DebugPanel(QWidget):
                 stats.extend([f"min {finite.min():.3g}", f"max {finite.max():.3g}"])
         if layer.coordinate_frame:
             stats.append(layer.coordinate_frame)
+        if "source_timestamp_s" in layer.metadata:
+            stats.append(f"source {layer.metadata['source_timestamp_s']:.2f} s")
         if "age_s" in layer.metadata:
             stats.append(f"source age {layer.metadata['age_s']:.2f} s")
+        if layer.metadata.get("source_gap_s") is not None:
+            stats.append(f"source gap {layer.metadata['source_gap_s']:.2f} s")
         if layer.accepted is not None:
             stats.append(f"accepted {int(np.count_nonzero(layer.accepted))}/{len(layer.accepted)}")
         return "  |  ".join(stats)
