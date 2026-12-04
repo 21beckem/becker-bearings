@@ -44,6 +44,25 @@ since the previous CREStereo source frame. The **CREStereo frame integration**
 layer reports how many obstacle, floor, and danger cells that frame observed.
 These layers use the source frame timestamp shown above the Debug Panel view.
 
+### Saving a CREStereo diagnostic case
+
+The developer UI can save one self-contained case with **Ctrl+Shift+D**. This
+is opt-in; normal runs do not write diagnostic files. The case is saved under
+`src/compute/stereo_out/diagnostic_cases/` by default, with the output location
+configurable as `debug.diagnostic_cases_dir` in `src/compute/config.json`.
+
+The exporter saves the current stereo pair, the exact stereo pair belonging to
+the published background CREStereo result when it is available, the disparity
+image, colored point clouds, the complete immutable trace in `trace.npz`, the
+effective configuration and model/calibration hashes in `metadata.json`, and a
+`report.md` template. CREStereo runs in the background, so the metadata keeps
+the current frame and CREStereo source timestamp separate.
+
+When the recording is paused, the shortcut queues the export for the next
+processed frame; press `L` once to process that frame. Fill in `report.md` with
+what the scene contains, what should be classified differently, and rough
+image regions if useful, then send the case directory or a zip of it.
+
 The point-cloud view shows the latest processed frame and preserves its camera
 view as frames arrive. In the 3D view, left-drag orbits, Ctrl+left-drag pans,
 the mouse wheel zooms, and Reset view returns to a camera-perspective view from

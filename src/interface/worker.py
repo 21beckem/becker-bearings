@@ -52,7 +52,8 @@ class ComputeWorker:
                             left, right, timestamp_s = feed.read()
                     except FeedPaused:
                         continue
-                    snapshot = self.runtime.process(left, right, timestamp_s)
+                    snapshot = self.runtime.process(
+                        left, right, timestamp_s, source_frame=feed.source_frame)
                     metadata = None
                     if self.history is not None:
                         metadata = self.history.append(snapshot, feed.source_frame)
@@ -104,6 +105,13 @@ class ComputeWorker:
         if self.history is None:
             raise RuntimeError("history is available only for recordings")
         return self.history.metadata(index)
+
+    def request_diagnostic_case(self, output_dir=None):
+        """Queue an opt-in case export in the compute thread."""
+        return self.runtime.request_diagnostic_case(output_dir)
+
+    def pop_diagnostic_case_result(self):
+        return self.runtime.pop_diagnostic_case_result()
 
     def pause(self):
         if not self.recording:

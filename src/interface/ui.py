@@ -606,6 +606,9 @@ class ScreenShell(QMainWindow):
             shortcut = QShortcut(QKeySequence(sequence), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
             shortcut.activated.connect(lambda delta=delta: self._adjust_point_size(delta))
+        shortcut = QShortcut(QKeySequence("Ctrl+Shift+D"), self)
+        shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        shortcut.activated.connect(self._request_diagnostic_case)
         if self._recording:
             shortcut = QShortcut(QKeySequence("P"), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -632,6 +635,30 @@ class ScreenShell(QMainWindow):
     def _adjust_point_size(self, delta):
         size = self.depth_views.adjust_point_size(delta)
         debug("ui_point_size size=%s", size)
+
+    def _request_diagnostic_case(self):
+        if self.worker.request_diagnostic_case():
+            self.statusBar().showMessage(
+                "Diagnostic case queued; it will save on the next processed frame.",
+                8000,
+            )
+        else:
+            self.statusBar().showMessage(
+                "A diagnostic case is already being saved.", 5000)
+
+    def _poll_diagnostic_case(self):
+        result = self.worker.pop_diagnostic_case_result()
+        if result is None:
+            return
+        case_dir, error = result
+        if error is None:
+            self.statusBar().showMessage(
+                f"Diagnostic case saved: {case_dir}", 15000)
+        else:
+            self.statusBar().showMessage(
+                f"Diagnostic case failed: {type(error).__name__}: {error}",
+                15000,
+            )
 
     def _publish_remote_frame(self):
         if self.remote_server is None or not self.remote_server.has_client:
@@ -1001,6 +1028,7 @@ class ScreenShell(QMainWindow):
             super().keyReleaseEvent(event)
 
     def _poll(self):
+        self._poll_diagnostic_case()
         if self.worker.error is not None:
             self.header.setText(f"Compute error: {self.worker.error}")
             if not self._recording:

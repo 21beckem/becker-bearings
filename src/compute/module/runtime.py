@@ -4,12 +4,14 @@ from dataclasses import dataclass
 from dataclasses import replace
 import logging
 import os
+from pathlib import Path
 from threading import Lock, Thread
 
 import numpy as np
 
 from .benchmark import Benchmark
 from .depth_mapper import DepthMapper
+from .diagnostic_case import export_diagnostic_case
 from .ground_plane import FloorEstimate, GroundPlaneEstimator
 from .obstacle_map import ObstacleMap, ObstacleMapSnapshot
 from .point_cloud import PointCloud
@@ -64,6 +66,7 @@ class ComputeSnapshot:
     obstacle_map: ObstacleMapSnapshot
     benchmark: dict
     trace: ComputeTrace | None = None
+    source_frame: int | None = None
 
 
 class ComputeRuntime:
@@ -85,10 +88,46 @@ class ComputeRuntime:
                               not bool(depth_settings.get("model")))
         self._cre_generation = 0
         self._cre_published = None
+        self._cre_published_inputs = None
+        self._cre_published_trace = None
         self._cre_depth = None
         self._cre_ground = None
         self._cre_grid = None
         self._cre_worker_generation = None
+        self._diagnostic_lock = Lock()
+        self._diagnostic_request = None
+        self._diagnostic_result = None
+
+    def request_diagnostic_case(self, output_dir=None):
+        """Queue one opt-in diagnostic export for the next processed frame."""
+        if output_dir is None:
+            output_dir = (self.config.get("debug", {})
+                          .get("diagnostic_cases_dir"))
+        if output_dir is None:
+            output_dir = Path.cwd() / "debug_cases"
+        with self._diagnostic_lock:
+            if (self._diagnostic_request is not None or
+                    self._diagnostic_result is not None):
+                return False
+            self._diagnostic_request = Path(output_dir)
+        return True
+
+    def pop_diagnostic_case_result(self):
+        """Return a path/error tuple for the last completed request, if any."""
+        with self._diagnostic_lock:
+            result = self._diagnostic_result
+            self._diagnostic_result = None
+        return result
+
+    def _take_diagnostic_request(self):
+        with self._diagnostic_lock:
+            output_dir = self._diagnostic_request
+            self._diagnostic_request = None
+        return output_dir
+
+    def _publish_diagnostic_result(self, result):
+        with self._diagnostic_lock:
+            self._diagnostic_result = result
 
     @staticmethod
     def _classify_crestereo_trace(
@@ -202,6 +241,9 @@ class ComputeRuntime:
                         generation, timestamp_s, snapshot, disparity,
                         result.max_disparity, cloud, floor_info, dict(integration),
                         classified)
+                    self._cre_published_inputs = (
+                        generation, timestamp_s, left, right)
+                    self._cre_published_trace = cre_trace
         except Exception:
             _log.exception("CREStereo background mapping failed")
         finally:
@@ -336,7 +378,7 @@ class ComputeRuntime:
             )
         return overlay_map(opencv, crestereo)
 
-    def process(self, left, right, timestamp_s):
+    def process(self, left, right, timestamp_s, source_frame=None):
         trace = ComputeTrace(self._frame_id, timestamp_s, self.trace_enabled)
         self._frame_id += 1
         with self.benchmark.measure("depth"):
@@ -352,6 +394,8 @@ class ComputeRuntime:
                 with self._cre_lock:
                     self._cre_generation += 1
                     self._cre_published = None
+                    self._cre_published_inputs = None
+                    self._cre_published_trace = None
             if self.trace_enabled:
                 self.grid.integrate(result, floor, pose, timestamp_s, trace=trace)
             else:
@@ -362,7 +406,7 @@ class ComputeRuntime:
             # pipeline layers. The normal runtime path does not pay for this
             # extra representation when tracing is explicitly disabled.
             PointCloud.from_depth(result, min_confidence=1, trace=trace)
-        return ComputeSnapshot(
+        snapshot = ComputeSnapshot(
             timestamp_s=timestamp_s,
             result=result,
             floor=floor,
@@ -370,7 +414,38 @@ class ComputeRuntime:
             obstacle_map=self._merged_map(timestamp_s, trace),
             benchmark=self.benchmark.results(),
             trace=trace if self.trace_enabled else None,
+            source_frame=source_frame,
         )
+        diagnostic_dir = self._take_diagnostic_request()
+        if diagnostic_dir is not None:
+            with self._cre_lock:
+                published_inputs = getattr(self, "_cre_published_inputs", None)
+                published_trace = getattr(self, "_cre_published_trace", None)
+                current_generation = self._cre_generation
+                if (published_inputs is not None and
+                        published_inputs[0] == current_generation and
+                        trace.get("crestereo.disparity") is not None):
+                    crestereo_inputs = published_inputs[1:]
+                else:
+                    crestereo_inputs = None
+                    published_trace = None
+            try:
+                case_dir = export_diagnostic_case(
+                    diagnostic_dir,
+                    snapshot=snapshot,
+                    current_left=left,
+                    current_right=right,
+                    crestereo_inputs=crestereo_inputs,
+                    config=self.config,
+                    source_frame=source_frame,
+                    crestereo_trace=published_trace,
+                )
+            except Exception as error:  # the compute loop must survive export failures
+                _log.exception("Could not export diagnostic case")
+                self._publish_diagnostic_result((None, error))
+            else:
+                self._publish_diagnostic_result((case_dir, None))
+        return snapshot
 
     def finish(self):
         """Print and optionally save compute statistics at shutdown."""

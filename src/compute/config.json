@@ -2,6 +2,9 @@
   "interface": {
     "menu_layer_tactile_mode": "current_only"
   },
+  "debug": {
+    "diagnostic_cases_dir": "stereo_out/diagnostic_cases"
+  },
   "calibration": "calibration.npz",
   "camera": {
     "index": 1,
