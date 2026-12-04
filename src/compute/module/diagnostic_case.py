@@ -25,6 +25,10 @@ CLASSIFICATION_COLORS = np.array([
     (235, 170, 35),   # far hint
     (84, 130, 161),   # outside map
 ], dtype=np.uint8)
+CLASSIFICATION_LABELS = (
+    "unknown/rejected", "floor", "obstacle", "danger", "far hint",
+    "outside map",
+)
 
 
 def _jsonable(value):
@@ -145,6 +149,56 @@ def _disparity_colors(layer):
     return bgr[:, ::-1]
 
 
+def _write_classification_image(path, classified, disparity, crestereo_trace,
+                                crestereo_left):
+    """Render classifications at their original CREStereo sample pixels."""
+    if (classified is None or classified.color_values is None or
+            disparity is None or crestereo_trace is None):
+        return False
+    points_layer = crestereo_trace.get("obstacles.points.camera")
+    source_indices = (None if points_layer is None
+                      else points_layer.source_indices)
+    if source_indices is None:
+        return False
+    source_indices = np.asarray(source_indices)
+    codes = np.asarray(classified.color_values, dtype=np.intp)
+    if (source_indices.ndim != 2 or source_indices.shape[1] != 2 or
+            len(source_indices) != len(codes)):
+        return False
+
+    height, width = np.asarray(disparity.values).shape[:2]
+    if crestereo_left is None:
+        image = np.full((height, width, 3), (24, 29, 31), dtype=np.uint8)
+    else:
+        left = np.asarray(crestereo_left)
+        if left.ndim == 2:
+            left = cv2.cvtColor(left, cv2.COLOR_GRAY2BGR)
+        image = cv2.resize(left, (width, height), interpolation=cv2.INTER_AREA)
+        image = (image.astype(np.float32) * 0.32).astype(np.uint8)
+
+    colors_bgr = CLASSIFICATION_COLORS[:, ::-1]
+    for (row, col), code in zip(source_indices, codes):
+        row, col = int(row), int(col)
+        if not (0 <= row < height and 0 <= col < width):
+            continue
+        code = int(np.clip(code, 0, len(colors_bgr) - 1))
+        cv2.circle(image, (col, row), 2, tuple(int(v) for v in colors_bgr[code]), -1)
+
+    legend_height = 30 * len(CLASSIFICATION_LABELS) + 8
+    canvas = cv2.copyMakeBorder(
+        image, 0, legend_height, 0, 0, cv2.BORDER_CONSTANT,
+        value=(15, 18, 20),
+    )
+    for code, label in enumerate(CLASSIFICATION_LABELS):
+        y = height + 22 + code * 30
+        color = tuple(int(v) for v in colors_bgr[code])
+        cv2.rectangle(canvas, (8, y - 14), (24, y + 2), color, -1)
+        cv2.putText(canvas, label, (32, y), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45, (225, 230, 230), 1, cv2.LINE_AA)
+    _write_image(path, canvas)
+    return True
+
+
 def _new_case_directory(root, frame_id):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -207,9 +261,14 @@ def export_diagnostic_case(root, *, snapshot, current_left, current_right,
         _write_colored_ply(case_dir / "crestereo_point_cloud.ply", points.values,
                            _disparity_colors(points))
     classified = layers.get("crestereo.classified_points")
+    classification_image_written = False
     if classified is not None and classified.color_values is not None:
         _write_colored_ply(case_dir / "crestereo_classified_point_cloud.ply",
                            classified.values, _classification_colors(classified))
+        classification_image_written = _write_classification_image(
+            case_dir / "crestereo_classified_cloud.png", classified, disparity,
+            crestereo_trace, None if crestereo_inputs is None
+            else crestereo_inputs[1])
 
     arrays, layer_manifest = _trace_arrays(trace, prefix="display")
     source_layer_manifest = {}
@@ -242,6 +301,9 @@ def export_diagnostic_case(root, *, snapshot, current_left, current_right,
             "crestereo_classified_point_cloud": (
                 "crestereo_classified_point_cloud.ply"
                 if classified is not None else None),
+            "crestereo_classified_cloud_image": (
+                "crestereo_classified_cloud.png"
+                if classification_image_written else None),
         },
         "trace_layers": layer_manifest,
         "crestereo_trace": {

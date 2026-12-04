@@ -36,6 +36,12 @@ class DiagnosticCaseTests(unittest.TestCase):
         snapshot = SimpleNamespace(timestamp_s=0.5, trace=trace)
         current_left = np.full((2, 2, 3), 10, np.uint8)
         current_right = np.full((2, 2, 3), 20, np.uint8)
+        source_trace = ComputeTrace(frame_id=11, timestamp_s=0.4, enabled=True)
+        source_trace.record(
+            "obstacles.points.camera", points, display_mode="point-cloud",
+            source_indices=np.array([[0, 0], [1, 1]], np.int64),
+            coordinate_frame="camera",
+        )
 
         directory = Path(".test-diagnostic-case")
         if directory.exists():
@@ -46,13 +52,14 @@ class DiagnosticCaseTests(unittest.TestCase):
                 current_left=current_left, current_right=current_right,
                 crestereo_inputs=(0.4, current_left, current_right),
                 config={"depth": {"model": "missing.onnx"}}, source_frame=42,
-                crestereo_trace=trace,
+                crestereo_trace=source_trace,
             )
             self.assertTrue((case_dir / "left_raw.png").is_file())
             self.assertTrue((case_dir / "crestereo_left_raw.png").is_file())
             self.assertTrue((case_dir / "crestereo_disparity.png").is_file())
             self.assertTrue((case_dir / "crestereo_point_cloud.ply").is_file())
             self.assertTrue((case_dir / "crestereo_classified_point_cloud.ply").is_file())
+            self.assertTrue((case_dir / "crestereo_classified_cloud.png").is_file())
             self.assertTrue((case_dir / "trace.npz").is_file())
             self.assertTrue((case_dir / "report.md").is_file())
 
@@ -61,12 +68,16 @@ class DiagnosticCaseTests(unittest.TestCase):
             self.assertEqual(metadata["source_frame"], 42)
             self.assertEqual(metadata["inputs"]["crestereo_source"]["timestamp_s"], 0.4)
             self.assertIn("crestereo.classified_points", metadata["trace_layers"])
-            self.assertIn("crestereo.classified_points", metadata["crestereo_trace"]["layers"])
+            self.assertIn("obstacles.points.camera", metadata["crestereo_trace"]["layers"])
+            self.assertEqual(
+                metadata["artifacts"]["crestereo_classified_cloud_image"],
+                "crestereo_classified_cloud.png")
             with np.load(case_dir / "trace.npz") as archive:
                 self.assertIn(
                     "display__crestereo__classified_points__color_values", archive.files)
                 self.assertIn(
-                    "crestereo__crestereo__classified_points__color_values", archive.files)
+                    "crestereo__obstacles__points__camera__source_indices",
+                    archive.files)
         finally:
             if directory.exists():
                 shutil.rmtree(directory)

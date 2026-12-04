@@ -53,7 +53,9 @@ configurable as `debug.diagnostic_cases_dir` in `src/compute/config.json`.
 
 The exporter saves the current stereo pair, the exact stereo pair belonging to
 the published background CREStereo result when it is available, the disparity
-image, colored point clouds, the complete immutable trace in `trace.npz`, the
+image, a color-coordinated `crestereo_classified_cloud.png` overlay showing
+each sample at its source-image location, colored point clouds, the complete
+immutable trace in `trace.npz`, the
 effective configuration and model/calibration hashes in `metadata.json`, and a
 `report.md` template. CREStereo runs in the background, so the metadata keeps
 the current frame and CREStereo source timestamp separate.
