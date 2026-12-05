@@ -15,7 +15,36 @@ MAP_STATE_PALETTE = np.array([[50, 50, 50], [65, 120, 55],
                               [45, 95, 125]], np.uint8)
 
 
-def render_map(grid, pixels_per_cell=3, fov_deg=46.0):
+def display_grid_scale(grid):
+    """Return the navigator display scale; values above one zoom out."""
+    settings = getattr(grid, "settings", {}) or {}
+    try:
+        scale = float(settings.get("display_grid_scale", 1.0))
+    except (TypeError, ValueError) as error:
+        raise ValueError("map.display_grid_scale must be positive") from error
+    if not math.isfinite(scale) or scale <= 0:
+        raise ValueError("map.display_grid_scale must be positive")
+    return scale
+
+
+def _display_point(grid, x_m, z_m, pixels_per_cell, scale=1.0):
+    current = (
+        (float(x_m) - grid.origin_x_m) / grid.cell_m * pixels_per_cell,
+        (grid.side - (float(z_m) - grid.origin_z_m) / grid.cell_m)
+        * pixels_per_cell,
+    )
+    if scale == 1.0 or grid.pose is None:
+        return current
+    pose = _display_point(grid, grid.pose.x_m, grid.pose.z_m,
+                          pixels_per_cell, 1.0)
+    return tuple(
+        pose_coordinate + (coordinate - pose_coordinate) / scale
+        for coordinate, pose_coordinate in zip(current, pose)
+    )
+
+
+def render_map(grid, pixels_per_cell=3, fov_deg=46.0,
+               display_grid_scale=1.0):
     """Return a BGR top-down image; forward world Z points toward image top."""
     states = grid.state_grid()
     image = np.flipud(MAP_STATE_PALETTE[states])
@@ -30,11 +59,37 @@ def render_map(grid, pixels_per_cell=3, fov_deg=46.0):
     image[np.flipud(hatch)] = (115, 100, 35)
     image = cv2.resize(image, None, fx=pixels_per_cell, fy=pixels_per_cell,
                        interpolation=cv2.INTER_NEAREST)
+    if display_grid_scale != 1.0:
+        if grid.pose is None:
+            pose_x = image.shape[1] / 2.0
+            pose_y = image.shape[0] / 2.0
+        else:
+            pose_x, pose_y = _display_point(
+                grid, grid.pose.x_m, grid.pose.z_m, pixels_per_cell, 1.0
+            )
+        inverse_scale = 1.0 / display_grid_scale
+        # Keep the output size fixed: the measured grid shrinks toward the
+        # user and the newly exposed image edges are padded with unknown map.
+        transform = np.array([
+            [inverse_scale, 0.0,
+             (1.0 - inverse_scale) * pose_x],
+            [0.0, inverse_scale,
+             (1.0 - inverse_scale) * pose_y],
+        ], np.float32)
+        image = cv2.warpAffine(
+            image, transform, (image.shape[1], image.shape[0]),
+            flags=cv2.INTER_NEAREST,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=tuple(int(value) for value in MAP_STATE_PALETTE[ObstacleMap.UNKNOWN]),
+        )
     if grid.pose is not None:
-        x = int(round((grid.pose.x_m - grid.origin_x_m) / grid.cell_m * pixels_per_cell))
-        y = int(round((grid.side - (grid.pose.z_m - grid.origin_z_m) / grid.cell_m)
-                      * pixels_per_cell))
-        length = int(round(0.7 / grid.cell_m * pixels_per_cell))
+        x, y = _display_point(
+            grid, grid.pose.x_m, grid.pose.z_m, pixels_per_cell,
+            display_grid_scale,
+        )
+        x, y = int(round(x)), int(round(y))
+        length = int(round(0.7 / grid.cell_m * pixels_per_cell /
+                           display_grid_scale))
         color = (255, 255, 255) if grid.tracking_ok else (0, 180, 255)
         cv2.circle(image, (x, y), max(3, pixels_per_cell), color, -1)
         for offset in (-fov_deg / 2, 0, fov_deg / 2):
@@ -132,17 +187,20 @@ def render_finger_rays(grid, analysis, pixels_per_cell=3):
 
 def render_best_guess_navigator(grid, selection, pixels_per_cell=3):
     """Render the selected destination without implying a generated path."""
-    image = render_map(grid, pixels_per_cell=pixels_per_cell)
+    scale = display_grid_scale(grid)
+    image = render_map(
+        grid, pixels_per_cell=pixels_per_cell,
+        display_grid_scale=scale,
+    )
     destination = getattr(selection, "destination", None)
     if grid.pose is None:
         return image
 
     def point_at(x_m, z_m):
-        return (
-            int(round((x_m - grid.origin_x_m) / grid.cell_m * pixels_per_cell)),
-            int(round((grid.side - (z_m - grid.origin_z_m) / grid.cell_m)
-                      * pixels_per_cell)),
+        point = _display_point(
+            grid, x_m, z_m, pixels_per_cell, scale
         )
+        return tuple(int(round(value)) for value in point)
 
     center = point_at(grid.pose.x_m, grid.pose.z_m)
     if destination is None:
@@ -170,7 +228,9 @@ def render_best_guess_navigator(grid, selection, pixels_per_cell=3):
     cv2.polylines(image, [image_points], False, (0, 220, 255), 2, cv2.LINE_AA)
     cv2.circle(image, goal, max(5, pixels_per_cell + 2), (0, 220, 255), 2)
     cv2.drawMarker(image, goal, (0, 255, 255), cv2.MARKER_STAR, 12, 2)
-    cv2.putText(image, "best guess", (goal[0] + 6, goal[1] - 6),
+    label = ("clicked destination" if getattr(selection, "destination_mode", "")
+             == "click" else "best guess")
+    cv2.putText(image, label, (goal[0] + 6, goal[1] - 6),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1,
                 cv2.LINE_AA)
     return image

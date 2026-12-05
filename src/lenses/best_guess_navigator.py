@@ -1,6 +1,7 @@
 """Screen-only first step of the best-guess navigation lens."""
 
-from compute.module.destination_selector import AdaptiveDestinationSelector
+from compute.module.destination_selector import AdaptiveDestinationSelector, Destination
+from compute.module.map_view import display_grid_scale
 from compute.module.navigation import Navigator
 from interface.contracts import (
     Lens, LensManifest, LensOutput, SettingSpec, TactileFrame, TactileState,
@@ -33,15 +34,23 @@ class BestGuessNavigatorLens(Lens):
     _TURN_BEARING_DEG = 60.0
     _TURN_RIGHT_POINTS = (0, 5, 10)
     _TURN_LEFT_POINTS = (4, 9, 14)
+    _MODE_BEST_GUESS = "best_guess"
+    _MODE_CLICK = "click"
 
     def __init__(self):
         self._selector = AdaptiveDestinationSelector()
         self._navigator = Navigator()
+        self._destination_mode = self._MODE_BEST_GUESS
+        self._clicked_destination = None
+        self._last_joystick_direction = 0
 
     def start(self, context):
         self.context = context
         self._selector.reset()
         self._navigator.reset()
+        self._destination_mode = self._MODE_BEST_GUESS
+        self._clicked_destination = None
+        self._last_joystick_direction = 0
 
     def update(self, snapshot, input_state):
         if snapshot is None:
@@ -53,42 +62,76 @@ class BestGuessNavigatorLens(Lens):
                 view_mode="best_guess_navigator",
             )
 
-        selection, profile = self._selector.update(
-            snapshot.obstacle_map,
-            pose=snapshot.pose,
-            timestamp_s=snapshot.timestamp_s,
-        )
-        navigation = self._navigator.update(
-            snapshot.pose,
-            snapshot.obstacle_map,
-            selection=selection,
-            profile=profile,
-        )
+        self._update_destination_mode(input_state)
+        if self._destination_mode == self._MODE_CLICK:
+            profile = "apartment"
+            if self._clicked_destination is None:
+                self._navigator.clear_destination()
+                navigation = self._navigator.update(
+                    snapshot.pose,
+                    snapshot.obstacle_map,
+                    reason="no clicked destination",
+                    tracking_ok=getattr(snapshot.obstacle_map, "tracking_ok", False),
+                    profile=profile,
+                    destination_mode=self._MODE_CLICK,
+                )
+            else:
+                navigation = self._navigator.update(
+                    snapshot.pose,
+                    snapshot.obstacle_map,
+                    destination=self._clicked_destination,
+                    reason="clicked destination",
+                    tracking_ok=getattr(snapshot.obstacle_map, "tracking_ok", False),
+                    profile=profile,
+                    destination_mode=self._MODE_CLICK,
+                )
+        else:
+            selection, profile = self._selector.update(
+                snapshot.obstacle_map,
+                pose=snapshot.pose,
+                timestamp_s=snapshot.timestamp_s,
+            )
+            navigation = self._navigator.update(
+                snapshot.pose,
+                snapshot.obstacle_map,
+                selection=selection,
+                profile=profile,
+                destination_mode=self._MODE_BEST_GUESS,
+            )
         values = (
             self.context.settings.values(self.manifest.lens_id)
             if self.context is not None and self.context.settings is not None
             else {}
         )
         flip_directions = bool(values.get("flip_directions", False))
+        mode_label = ("Clicked destination" if self._destination_mode == self._MODE_CLICK
+                      else "Best guess")
         if navigation.clear_ahead:
             header = "All clear: keep walking"
             lines = (
                 "No known obstacle is in the forward view.",
                 "Keep walking straight.",
             )
+        elif navigation.destination is not None and navigation.bearing_deg is None:
+            header = f"{mode_label}: tracking unavailable"
+            lines = (
+                navigation.reason.capitalize() + ".",
+                "The destination is retained until tracking returns.",
+            )
         elif (navigation.destination is not None and navigation.path is not None
               and not navigation.path.valid):
-            header = "Best guess: no path"
+            header = f"{mode_label}: no path"
             lines = (
                 navigation.reason.capitalize() + ".",
                 "The selected destination is retained while the path finder "
                 "looks for a usable route.",
             )
         elif navigation.destination is None:
-            header = "Best guess: no destination"
+            header = f"{mode_label}: no destination"
             lines = (
                 navigation.reason.capitalize() + ".",
-                "The selector uses known free floor only.",
+                "Click the map to choose a destination." if self._destination_mode == self._MODE_CLICK
+                else "The selector uses known free floor only.",
             )
         else:
             destination = navigation.destination
@@ -97,7 +140,7 @@ class BestGuessNavigatorLens(Lens):
                 "right" if navigation.bearing_deg > 1 else "ahead"
             )
             header = (
-                f"Best guess: {abs(navigation.bearing_deg):.0f}° {side}, "
+                f"{mode_label}: {abs(navigation.bearing_deg):.0f}° {side}, "
                 f"{navigation.distance_m:.1f} m"
             )
             lines = (
@@ -108,6 +151,8 @@ class BestGuessNavigatorLens(Lens):
                 f"Known-floor clearance: {destination.clearance_m:.2f} m; "
                 f"{navigation.candidate_count} reachable candidates.",
                 f"Automatic profile: {profile}.",
+                "Destination mode: clicked grid point." if self._destination_mode == self._MODE_CLICK
+                else "Destination mode: automatic best guess.",
                 "Grip direction mapping: flipped." if flip_directions else
                 "Grip direction mapping: normal.",
             )
@@ -120,6 +165,52 @@ class BestGuessNavigatorLens(Lens):
             view_mode="best_guess_navigator",
             view_payload=navigation,
         )
+
+    def _update_destination_mode(self, input_state):
+        joystick = 0.0 if input_state is None else float(
+            getattr(input_state, "joystick", 0.0)
+        )
+        direction = 1 if joystick > 0.5 else -1 if joystick < -0.5 else 0
+        if direction == 0:
+            self._last_joystick_direction = 0
+            return
+        if direction == self._last_joystick_direction:
+            return
+        modes = (self._MODE_BEST_GUESS, self._MODE_CLICK)
+        index = modes.index(self._destination_mode)
+        self._destination_mode = modes[(index + direction) % len(modes)]
+        self._last_joystick_direction = direction
+
+    def handle_view_click(self, snapshot, x_fraction, y_fraction):
+        """Set a persistent world-space destination from a map-view click."""
+        if snapshot is None or snapshot.obstacle_map is None:
+            return
+        grid = snapshot.obstacle_map
+        try:
+            x_fraction = float(x_fraction)
+            y_fraction = float(y_fraction)
+        except (TypeError, ValueError):
+            return
+        if not 0.0 <= x_fraction <= 1.0 or not 0.0 <= y_fraction <= 1.0:
+            return
+        scale = display_grid_scale(grid)
+        if scale == 1.0 or getattr(grid, "pose", None) is None:
+            col = int(x_fraction * grid.side)
+            row_from_top = int(y_fraction * grid.side)
+        else:
+            pose = grid.pose
+            pose_col = (pose.x_m - grid.origin_x_m) / grid.cell_m
+            pose_row = grid.side - (pose.z_m - grid.origin_z_m) / grid.cell_m
+            screen_col = x_fraction * grid.side
+            screen_row = y_fraction * grid.side
+            col = pose_col + (screen_col - pose_col) * scale
+            row_from_top = pose_row + (screen_row - pose_row) * scale
+        row = grid.side - 1 - row_from_top
+        self._clicked_destination = Destination(
+            grid.origin_x_m + (col + 0.5) * grid.cell_m,
+            grid.origin_z_m + (row + 0.5) * grid.cell_m,
+        )
+        self._destination_mode = self._MODE_CLICK
 
     def _status_tactile(self):
         points = [TactileState.OFF] * 20
@@ -171,3 +262,5 @@ class BestGuessNavigatorLens(Lens):
         self.context = None
         self._selector.reset()
         self._navigator.reset()
+        self._clicked_destination = None
+        self._last_joystick_direction = 0

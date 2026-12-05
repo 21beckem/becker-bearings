@@ -27,6 +27,7 @@ class NavigationState:
     candidate_count: int = 0
     profile: str = ""
     path: PathPlan | None = None
+    destination_mode: str = "best_guess"
 
 
 class Navigator:
@@ -58,7 +59,7 @@ class Navigator:
 
     def update(self, pose, obstacle_map=None, *, selection=None, destination=None,
                clear_ahead=False, reason="", candidate_count=0,
-               tracking_ok=None, profile=""):
+               tracking_ok=None, profile="", destination_mode="best_guess"):
         """Return navigation state for an automatic or manual destination.
 
         Passing ``selection`` consumes the selector's current result and
@@ -106,6 +107,7 @@ class Navigator:
                 reason=reason,
                 candidate_count=int(candidate_count),
                 profile=profile,
+                destination_mode=destination_mode,
             )
         if not tracking_ok:
             return NavigationState(
@@ -119,6 +121,7 @@ class Navigator:
                 reason="tracking unavailable",
                 candidate_count=int(candidate_count),
                 profile=profile,
+                destination_mode=destination_mode,
             )
 
         path = self.path_finder.find_path(
@@ -145,4 +148,5 @@ class Navigator:
             candidate_count=int(candidate_count),
             profile=profile,
             path=path,
+            destination_mode=destination_mode,
         )

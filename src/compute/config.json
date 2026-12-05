@@ -28,7 +28,8 @@
   "map": {
     "size_m": 10.0,
     "cell_m": 0.06,
-    "recenter_margin_m": 1.5,
+    "recenter_margin_m": 3.5,
+    "display_grid_scale": 1.7,
     "sample_stride": 3,
     "min_range_m": 0.5,
     "max_range_m": 3.0,
@@ -71,7 +72,7 @@
     "artifact_grid_max_height_m": 0.55,
     "hole_min_below_m": 0.20,
     "danger_sigma_multiplier": 2.0,
-    "danger_min_component_samples": 20,
+    "danger_min_component_samples": 9999,
     "danger_min_floor_support_cells": 100,
     "danger_evidence_required": 2.5,
     "danger_decay_s": 3.0,

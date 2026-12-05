@@ -138,5 +138,9 @@ class Lens:
     def update(self, snapshot, input_state):
         return LensOutput()
 
+    def handle_view_click(self, snapshot, x_fraction, y_fraction):
+        """Handle a click in the lens view, if that lens supports one."""
+        return None
+
     def destroy(self):
         pass

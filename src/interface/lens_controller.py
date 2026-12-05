@@ -336,6 +336,11 @@ class LensController:
         self.tactile.close()
         self.audio.close()
 
+    def handle_view_click(self, snapshot, x_fraction, y_fraction):
+        """Forward a screen lens-view click to the active lens."""
+        if self._active is not None:
+            self._active.handle_view_click(snapshot, x_fraction, y_fraction)
+
 
 def discover_lenses(directory):
     """Yield Lens subclasses found in every ``*.py`` file in *directory*.

@@ -53,13 +53,14 @@ def _image_to_pixmap(image):
 
 
 class ImagePanel(QLabel):
-    def __init__(self, title):
+    def __init__(self, title, click_handler=None):
         super().__init__()
         self.setObjectName("panel")
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumSize(160, 120)
         self.setText(title)
         self._pixmap = QPixmap()
+        self._click_handler = click_handler
 
     def set_image(self, image):
         self._pixmap = _image_to_pixmap(image)
@@ -68,6 +69,25 @@ class ImagePanel(QLabel):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._refresh()
+
+    def mousePressEvent(self, event):
+        if self._click_handler is not None and not self._pixmap.isNull():
+            position = event.position()
+            scale = min(
+                self.width() / self._pixmap.width(),
+                self.height() / self._pixmap.height(),
+            )
+            display_width = self._pixmap.width() * scale
+            display_height = self._pixmap.height() * scale
+            left = (self.width() - display_width) / 2.0
+            top = (self.height() - display_height) / 2.0
+            if (left <= position.x() <= left + display_width and
+                    top <= position.y() <= top + display_height):
+                self._click_handler(
+                    (position.x() - left) / display_width,
+                    (position.y() - top) / display_height,
+                )
+        super().mousePressEvent(event)
 
     def _refresh(self):
         if self._pixmap.isNull():
@@ -546,7 +566,9 @@ class ScreenShell(QMainWindow):
         # Keep the old attribute available to small integrations that used the
         # disparity panel directly before the tabs were introduced.
         self.disparity = self.depth_views._image
-        self.lens_view = ImagePanel("Waiting for lens view")
+        self.lens_view = ImagePanel(
+            "Waiting for lens view", click_handler=self._lens_view_clicked
+        )
         self.footer = StatsPanel()
         layout.addWidget(self.header, 0, 0, 1, 2)
         layout.addWidget(self.info, 1, 0)
@@ -984,6 +1006,17 @@ class ScreenShell(QMainWindow):
                 f"frame {metadata.source_frame}  |  {metadata.timestamp_s:.2f}s"
                 f"  |  newest {self._timeline.high_water}"
             )
+
+    def _lens_view_clicked(self, x_fraction, y_fraction):
+        if self._current_snapshot is None or self._current_output is None:
+            return
+        if self._current_output.view_mode != "best_guess_navigator":
+            return
+        if self._recording and not self._follow_head:
+            return
+        self.controller.handle_view_click(
+            self._current_snapshot, x_fraction, y_fraction
+        )
 
     def keyReleaseEvent(self, event):
         key = event.key()
