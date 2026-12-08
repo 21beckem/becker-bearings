@@ -29,7 +29,7 @@
     "size_m": 10.0,
     "cell_m": 0.06,
     "recenter_margin_m": 3.5,
-    "display_grid_scale": 1.7,
+    "display_grid_scale": 1.0,
     "sample_stride": 3,
     "min_range_m": 0.5,
     "max_range_m": 3.0,

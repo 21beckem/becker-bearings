@@ -34,6 +34,14 @@
       "fingerprint": "4345c5aff48acf53b89eaec6d78bd786e6df93f1f2dde39a1c070485f588187c"
     },
     {
+      "id": "lens.best_guess_navigator.entry",
+      "type": "LensEntry",
+      "concatenate": false,
+      "text": "Entering Best-Guess Navigator",
+      "file": "lens.best_guess_navigator.entry.wav",
+      "fingerprint": "a1c7b11f3cc1ea6e9f97089c2404208b9d5cefbb0c1abe18bd70cb7a406b9c3c"
+    },
+    {
       "id": "lens.system_settings.entry",
       "type": "LensEntry",
       "concatenate": false,
@@ -74,6 +82,14 @@
       "fingerprint": "a214a95537b8d6af9f254a24bdf2b1291d493cf13d3f4b0644f3f5cf5b6ec656"
     },
     {
+      "id": "lens.best_guess_navigator.resume",
+      "type": "LensEntry",
+      "concatenate": false,
+      "text": "Resuming Best-Guess Navigator",
+      "file": "lens.best_guess_navigator.resume.wav",
+      "fingerprint": "7a4277e0e97ba5cc05068518e815005fac32ae377201e1375fa7a6532898bef4"
+    },
+    {
       "id": "lens.system_settings.resume",
       "type": "LensEntry",
       "concatenate": false,
@@ -96,6 +112,14 @@
       "text": "Animator",
       "file": "menu.option.animator.wav",
       "fingerprint": "e965bb096c7a848d8ce7155510886f4c59691e4788f06434037b04cff760fad1"
+    },
+    {
+      "id": "menu.option.best_guess_navigator",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Best-Guess Navigator",
+      "file": "menu.option.best_guess_navigator.wav",
+      "fingerprint": "aa540e74bca4e3834091c85508ba913c0cd7996b6d72db25b8597f16836bacf1"
     },
     {
       "id": "menu.option.animator.ripple_center",
@@ -778,6 +802,14 @@
       "fingerprint": "d7e10bb7c07fb7de0d1e11259b3c7ad3ab6a6171b7232df54c498dd6b70dc7d8"
     },
     {
+      "id": "settings.label.flip_directions",
+      "type": "MenuOption",
+      "concatenate": true,
+      "text": "Flip directions",
+      "file": "settings.label.flip_directions.wav",
+      "fingerprint": "93abaa26242488201de82c7acc984f7956bb7a7e178f4c870594662bbf41e810"
+    },
+    {
       "id": "settings.info.system.menu_instructions.option",
       "type": "MenuOption",
       "concatenate": false,
@@ -888,6 +920,38 @@
       "text": "Multiplier for each successive distance band. One is evenly spaced; larger values make farther bands wider.",
       "file": "settings.info.finger_rays.distance_gap_growth.description.wav",
       "fingerprint": "f84566613a2c51482213fa7bfebeecee9c770b1c85df801ba71ed47d8484bd31"
+    },
+    {
+      "id": "settings.info.best_guess_navigator.flip_directions.option",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Hear what flip directions does.",
+      "file": "settings.info.best_guess_navigator.flip_directions.option.wav",
+      "fingerprint": "7d2551ad48587829d175b053906f63e7ee90601072f854eec4c3f18514533e93"
+    },
+    {
+      "id": "settings.info.best_guess_navigator.flip_directions.description",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Reverse left and right in the tactile direction mapping.",
+      "file": "settings.info.best_guess_navigator.flip_directions.description.wav",
+      "fingerprint": "87430d1110e6b961ba101981dfd3a36fb50894d6d93cbe58ce53b5b305d716cf"
+    },
+    {
+      "id": "settings.confirm.apply.best_guess_navigator.flip_directions.off",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: flip directions off",
+      "file": "settings.confirm.apply.best_guess_navigator.flip_directions.off.wav",
+      "fingerprint": "4dab1245829c0f440e7dfcb4e3d72d3e0e6403656f4f7d32c1d672493c2bb3ac"
+    },
+    {
+      "id": "settings.confirm.apply.best_guess_navigator.flip_directions.on",
+      "type": "MenuOption",
+      "concatenate": false,
+      "text": "Apply change: flip directions on",
+      "file": "settings.confirm.apply.best_guess_navigator.flip_directions.on.wav",
+      "fingerprint": "44c64d8ea23b92ebcc98ae3c1a265a01ebf0d70f222a464b575ca6770d6ecae6"
     }
   ]
 }

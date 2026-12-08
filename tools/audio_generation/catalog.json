@@ -6,14 +6,17 @@
     {"id": "lens.main_menu.entry", "type": "LensEntry", "text": "Entering Main Menu"},
     {"id": "lens.finger_rays.entry", "type": "LensEntry", "text": "Entering Finger Rays"},
     {"id": "lens.animator.entry", "type": "LensEntry", "text": "Entering Animator"},
+    {"id": "lens.best_guess_navigator.entry", "type": "LensEntry", "text": "Entering Best-Guess Navigator"},
     {"id": "lens.system_settings.entry", "type": "LensEntry", "text": "Entering System Settings"},
     {"id": "lens.quick_menu.entry", "type": "LensEntry", "text": "Entering Quick menu"},
     {"id": "lens.main_menu.resume", "type": "LensEntry", "text": "Resuming Main Menu"},
     {"id": "lens.finger_rays.resume", "type": "LensEntry", "text": "Resuming Finger Rays"},
     {"id": "lens.animator.resume", "type": "LensEntry", "text": "Resuming Animator"},
+    {"id": "lens.best_guess_navigator.resume", "type": "LensEntry", "text": "Resuming Best-Guess Navigator"},
     {"id": "lens.system_settings.resume", "type": "LensEntry", "text": "Resuming System Settings"},
     {"id": "menu.option.finger_rays", "type": "MenuOption", "text": "Finger Rays"},
     {"id": "menu.option.animator", "type": "MenuOption", "text": "Animator"},
+    {"id": "menu.option.best_guess_navigator", "type": "MenuOption", "text": "Best-Guess Navigator"},
     {"id": "menu.option.animator.ripple_center", "type": "MenuOption", "text": "Ripple from center"},
     {"id": "menu.option.animator.wave_bottom_right", "type": "MenuOption", "text": "Wave from bottom right"},
     {"id": "menu.option.animator.ripple_top_left", "type": "MenuOption", "text": "Ripple from top left"},
@@ -101,6 +104,7 @@
     {"id": "settings.label.inner_slice_width_percent", "type": "MenuOption", "concatenate": true, "text": "Inner slice width"},
     {"id": "settings.label.outer_slice_width_percent", "type": "MenuOption", "concatenate": true, "text": "Outer slice width"},
     {"id": "settings.label.distance_gap_growth", "type": "MenuOption", "concatenate": true, "text": "Distance gap growth"},
+    {"id": "settings.label.flip_directions", "type": "MenuOption", "concatenate": true, "text": "Flip directions"},
 
     {"id": "settings.info.system.menu_instructions.option", "type": "MenuOption", "text": "Hear what menu instructions does."},
     {"id": "settings.info.system.menu_instructions.description", "type": "MenuOption", "text": "Provides spoken navigation instructions when entering menus."},
@@ -118,6 +122,11 @@
     {"id": "settings.info.finger_rays.outer_slice_width_percent.option", "type": "MenuOption", "text": "Hear what outer slice width does."},
     {"id": "settings.info.finger_rays.outer_slice_width_percent.description", "type": "MenuOption", "text": "Width of each outer slice as a percentage of the camera field of view. The two outer slices are always equal."},
     {"id": "settings.info.finger_rays.distance_gap_growth.option", "type": "MenuOption", "text": "Hear what distance gap growth does."},
-    {"id": "settings.info.finger_rays.distance_gap_growth.description", "type": "MenuOption", "text": "Multiplier for each successive distance band. One is evenly spaced; larger values make farther bands wider."}
+    {"id": "settings.info.finger_rays.distance_gap_growth.description", "type": "MenuOption", "text": "Multiplier for each successive distance band. One is evenly spaced; larger values make farther bands wider."},
+
+    {"id": "settings.info.best_guess_navigator.flip_directions.option", "type": "MenuOption", "text": "Hear what flip directions does."},
+    {"id": "settings.info.best_guess_navigator.flip_directions.description", "type": "MenuOption", "text": "Reverse left and right in the tactile direction mapping."},
+    {"id": "settings.confirm.apply.best_guess_navigator.flip_directions.off", "type": "MenuOption", "text": "Apply change: flip directions off"},
+    {"id": "settings.confirm.apply.best_guess_navigator.flip_directions.on", "type": "MenuOption", "text": "Apply change: flip directions on"}
   ]
 }
