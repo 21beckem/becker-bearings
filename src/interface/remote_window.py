@@ -352,11 +352,17 @@ class RemoteWindowServer(QObject):
 
     command_received = Signal(object)
 
-    def __init__(self, port=1022, bind_host=None, token=None, parent=None):
+    def __init__(self, port=1022, bind_host=None, token=None, parent=None,
+                 generate_token=True):
         super().__init__(parent)
         self.port = int(port)
         self.bind_host = bind_host
-        self.token = token or f"{secrets.randbelow(10000):04d}"
+        if generate_token:
+            self.token = f"{secrets.randbelow(10000):04d}"
+        elif token is not None:
+            self.token = str(token)
+        else:
+            raise ValueError("a fixed remote token is required when token generation is disabled")
         self._listener = None
         self._thread = None
         self._stop = threading.Event()

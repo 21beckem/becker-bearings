@@ -120,6 +120,10 @@ def main(argv=None):
         recording_options=available_recordings() if recording_mode else (),
         recording_changed=restart_recording if recording_mode else None,
         remote_port=args.remote_port if args.remote else None,
+        remote_token=config.get("remote", {}).get("token"),
+        remote_generate_token=config.get("remote", {}).get(
+            "generate_token_on_start", True
+        ),
     )
     window.show()
     application.aboutToQuit.connect(controller.close)

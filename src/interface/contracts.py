@@ -121,6 +121,19 @@ class LensManifest:
     name: str
     description: str
     settings: tuple[SettingSpec, ...] = ()
+    # Screen-only presentation options for the grip preview. These do not
+    # change point numbering or the frame sent to the physical grip.
+    grip_rotation: int = 0
+    grip_flip_horizontal: bool = False
+    grip_flip_vertical: bool = False
+
+    def __post_init__(self):
+        if self.grip_rotation not in (0, 90, 180, 270):
+            raise ValueError("grip_rotation must be one of 0, 90, 180, or 270")
+        if not isinstance(self.grip_flip_horizontal, bool):
+            raise TypeError("grip_flip_horizontal must be a bool")
+        if not isinstance(self.grip_flip_vertical, bool):
+            raise TypeError("grip_flip_vertical must be a bool")
 
 
 class Lens:

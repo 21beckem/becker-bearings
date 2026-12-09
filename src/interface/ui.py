@@ -20,7 +20,7 @@ try:
     )
     from PySide6.QtGui import (
         QColor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPen,
-        QPixmap, QShortcut, QWheelEvent,
+        QPixmap, QShortcut, QTransform, QWheelEvent,
     )
     from PySide6.QtSvg import QSvgRenderer
     from PySide6.QtWidgets import (
@@ -34,7 +34,10 @@ except ImportError as error:
     ) from error
 
 from .contracts import HandInputState, SettingSpec, TactileFrame, TactileState
-from .grip_svg import read_grip_points
+from .grip_svg import (
+    grip_transform_coefficients, oriented_grip_dimensions, read_grip_points,
+    transform_grip_point,
+)
 from .debug import debug
 from .point_cloud_view import PointCloudPanel
 from .playback import PlaybackTimeline
@@ -480,6 +483,9 @@ class TactilePreview(QWidget):
         self.renderer = QSvgRenderer(str(svg_path), self)
         self.points = self._read_points(svg_path)
         self.states = (TactileState.OFF,) * 20
+        self.rotation = 0
+        self.flip_horizontal = False
+        self.flip_vertical = False
 
     @staticmethod
     def _read_points(svg_path):
@@ -489,25 +495,59 @@ class TactilePreview(QWidget):
         self.states = frame.points
         self.update()
 
+    def set_orientation(self, rotation=0, flip_horizontal=False,
+                        flip_vertical=False):
+        """Set the screen-only orientation of the grip preview."""
+        if rotation not in (0, 90, 180, 270):
+            raise ValueError("rotation must be one of 0, 90, 180, or 270")
+        self.rotation = rotation
+        self.flip_horizontal = bool(flip_horizontal)
+        self.flip_vertical = bool(flip_vertical)
+        self.update()
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         bounds = QRectF(self.rect()).adjusted(12, 12, -12, -12)
         viewbox = self.renderer.viewBoxF()
-        scale = min(bounds.width() / viewbox.width(), bounds.height() / viewbox.height())
+        oriented_width, oriented_height = oriented_grip_dimensions(
+            viewbox.width(), viewbox.height(), self.rotation
+        )
+        scale = min(
+            bounds.width() / oriented_width,
+            bounds.height() / oriented_height,
+        )
         render_rect = QRectF(0, 0, viewbox.width() * scale, viewbox.height() * scale)
         render_rect.moveCenter(bounds.center())
+        center = render_rect.center()
+        a, b, c, d = grip_transform_coefficients(
+            self.rotation, self.flip_horizontal, self.flip_vertical
+        )
+        transform = QTransform(
+            a, c, b, d,
+            center.x() - a * center.x() - b * center.y(),
+            center.y() - c * center.x() - d * center.y(),
+        )
+        painter.save()
+        painter.setWorldTransform(transform, True)
         self.renderer.render(painter, render_rect)
+        painter.restore()
         for point, state in zip(self.points, self.states):
-            x = render_rect.left() + (point.x() - viewbox.left()) * scale
-            y = render_rect.top() + (point.y() - viewbox.top()) * scale
-            radius = 12 * scale
+            source_point = (
+                render_rect.left() + (point.x() - viewbox.left()) * scale,
+                render_rect.top() + (point.y() - viewbox.top()) * scale,
+            )
+            x, y = transform_grip_point(
+                source_point, (center.x(), center.y()), self.rotation,
+                self.flip_horizontal, self.flip_vertical,
+            )
+            radius = 18 * scale
             color = {
-                TactileState.OFF: QColor("#d8d8d8"),
-                TactileState.LOW: QColor("#f0b323"),
-                TactileState.HIGH: QColor("#50e3a4"),
+                TactileState.OFF: QColor("#9C9C9C"),
+                TactileState.LOW: QColor("#ff9f1c"),
+                TactileState.HIGH: QColor("#003cff"),
             }[state]
-            painter.setPen(QPen(QColor("#111111"), max(1.0, radius * 0.08)))
+            painter.setPen(QPen(QColor("#d1d1d1"), max(1.5, radius * 0.10)))
             painter.setBrush(color)
             painter.drawEllipse(QPointF(x, y), radius, radius)
 
@@ -556,7 +596,8 @@ class StatsPanel(QLabel):
 class ScreenShell(QMainWindow):
     def __init__(self, controller, worker, svg_path, hand_input,
                  depth_view="disparity", recording=False, remote_port=None,
-                 recording_path=None, recording_options=(), recording_changed=None):
+                 recording_path=None, recording_options=(), recording_changed=None,
+                 remote_token=None, remote_generate_token=True):
         super().__init__()
         self.controller = controller
         self.worker = worker
@@ -705,7 +746,12 @@ class ScreenShell(QMainWindow):
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
             shortcut.activated.connect(self._step_forward)
         if remote_port is not None:
-            self.remote_server = RemoteWindowServer(port=remote_port, parent=self)
+            self.remote_server = RemoteWindowServer(
+                port=remote_port,
+                token=remote_token,
+                generate_token=remote_generate_token,
+                parent=self,
+            )
             self.remote_server.command_received.connect(self._handle_remote_command)
             remote_url = self.remote_server.start()
             self.remote_timer = QTimer(self)
@@ -1103,6 +1149,15 @@ class ScreenShell(QMainWindow):
         self._current_snapshot = snapshot
         self._current_output = output
         self.header.setText(output.header_text or self.controller.audio.current_text or " ")
+        manifest = getattr(self.controller.active_lens, "manifest", None)
+        if manifest is None:
+            self.tactile.set_orientation()
+        else:
+            self.tactile.set_orientation(
+                manifest.grip_rotation,
+                manifest.grip_flip_horizontal,
+                manifest.grip_flip_vertical,
+            )
         self.tactile.set_frame(output.tactile)
         self.info.set_output(output, self.controller.audio.last_error)
         self.depth_views.set_snapshot(snapshot)

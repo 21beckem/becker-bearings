@@ -27,6 +27,7 @@ class BestGuessNavigatorLens(Lens):
                 label_audio_key="settings.label.flip_directions",
             ),
         ),
+        grip_rotation=90
     )
 
     _STRAIGHT_BEARING_DEG = 15.0

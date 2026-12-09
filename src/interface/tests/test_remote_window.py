@@ -45,6 +45,19 @@ class RemoteWindowTests(unittest.TestCase):
     def tearDown(self):
         self.server.stop()
 
+    def test_fixed_token_can_be_reused(self):
+        server = RemoteWindowServer(
+            port=0,
+            bind_host="127.0.0.1",
+            token="fixed-token",
+            generate_token=False,
+        )
+        try:
+            server.start()
+            self.assertEqual(server.token, "fixed-token")
+        finally:
+            server.stop()
+
     def test_websocket_accept_matches_rfc_example(self):
         self.assertEqual(
             _websocket_accept("dGhlIHNhbXBsZSBub25jZQ=="),

@@ -2,6 +2,10 @@
   "interface": {
     "menu_layer_tactile_mode": "current_only"
   },
+  "remote": {
+    "generate_token_on_start": false,
+    "token": "3505397"
+  },
   "calibration": "calibration.npz",
   "camera": {
     "index": 1,

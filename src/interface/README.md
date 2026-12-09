@@ -63,6 +63,10 @@ remote server can use another port with `begin.bat --remote --remote-port 8766`.
 The Wi-Fi URL is also printed as an ASCII QR code for scanning from a phone.
 Run `src/requirements.py` once if the QR dependency is not installed yet.
 
+The remote token is configured in `src/compute/config.json` under `remote`.
+Set `generate_token_on_start` to `false` to reuse the configured `token` on
+every start; leave it `true` to generate a new four-digit token each time.
+
 When a recording is selected, the playback bar can pause the virtual camera
 clock and browse the processed-frame history. The slider cannot move beyond the
 newest frame that compute has processed. Play resumes the recording at the
@@ -79,6 +83,19 @@ Left/Right and A/D are not controls. The SVG
 must contain exactly `point-00` through `point-19`, each with `cx` and `cy`
 attributes. Pressing the button in the main-menu lens announces the selected
 point through the audio service.
+
+Lens manifests may orient the developer-screen grip preview independently of
+the tactile frame sent to hardware. Use `grip_rotation=0`, `90`, `180`, or
+`270`, plus `grip_flip_horizontal=True` and/or `grip_flip_vertical=True` when
+the visual grip needs a different orientation:
+
+```python
+manifest = LensManifest(
+    "example", "Example", "An example lens.",
+    grip_rotation=90,
+    grip_flip_horizontal=True,
+)
+```
 
 ## Tactile animations
 
