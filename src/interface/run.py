@@ -9,7 +9,9 @@ import sys
 
 from compute.module.camera_feed import CameraFeed as PhysicalCameraFeed
 from compute.module.config import load_config
-from compute.module.recorded_camera_feed import CameraFeed, recording_by_name
+from compute.module.recorded_camera_feed import (
+    CameraFeed, available_recordings, recording_by_name,
+)
 from compute.module.runtime import ComputeRuntime
 
 from .lens_controller import LensController
@@ -93,11 +95,30 @@ def main(argv=None):
     initial_lens = args.lens if controller.has_lens(args.lens) else "main_menu"
     controller.start(initial_lens)
 
+    def restart_recording(path):
+        nonlocal runtime, worker
+        worker.stop()
+        runtime.finish()
+        config["camera"]["recording"] = path
+        config["camera"]["rotate_180"] = path.stem.endswith("-flp")
+        controller.reset(initial_lens)
+        runtime = ComputeRuntime(config)
+        worker = ComputeWorker(runtime, feed_class, config["camera"],
+                               recording=True)
+        worker.start()
+        return worker
+
     svg_path = Path(__file__).resolve().parents[1] / "assets" / "grip.svg"
     worker.start()
     window = ScreenShell(
         controller, worker, svg_path, hand_input,
         depth_view=args.depth_view, recording=recording_mode,
+        recording_path=(
+            recording_by_name(config["camera"].get("recording"))
+            if recording_mode else None
+        ),
+        recording_options=available_recordings() if recording_mode else (),
+        recording_changed=restart_recording if recording_mode else None,
         remote_port=args.remote_port if args.remote else None,
     )
     window.show()

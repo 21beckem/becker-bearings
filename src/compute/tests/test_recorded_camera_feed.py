@@ -12,11 +12,26 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from module.config import load_config
-from module.recorded_camera_feed import CameraFeed, record_video, recording_by_name
+from module.recorded_camera_feed import (
+    CameraFeed, available_recordings, record_video, recording_by_name,
+)
 from module.recorded_camera_feed_sequential import CameraFeed as SequentialCameraFeed
 
 
 class RecordedCameraFeedTests(unittest.TestCase):
+    def test_available_recordings_are_sorted_and_hide_metadata_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "zulu.avi").touch()
+            (root / "alpha.avi").touch()
+            (root / "metadata.json").touch()
+            (root / ".gitignore").touch()
+
+            self.assertEqual(
+                available_recordings(root),
+                (root / "alpha.avi", root / "zulu.avi"),
+            )
+
     def test_record_and_replay_stereo_frames(self):
         frame = np.zeros((48, 128, 3), dtype=np.uint8)
         frame[:, 64:] = 255

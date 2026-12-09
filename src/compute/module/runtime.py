@@ -124,6 +124,9 @@ class ComputeRuntime:
         self.recognition = GeminiRecognitionService(
             model=recognition_settings.get("model", "gemini-4-live"),
             interval_s=recognition_settings.get("interval_s", 1.0),
+            request_timeout_s=recognition_settings.get(
+                "request_timeout_s", 15.0
+            ),
             api_key=recognition_key,
         )
         self.semantic_map = SemanticObjectMap(config)

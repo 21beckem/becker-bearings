@@ -1,6 +1,7 @@
 """PySide6 developer shell for the compute and lens layers."""
 
 from pathlib import Path
+import re
 from time import monotonic
 
 import cv2
@@ -25,14 +26,14 @@ try:
     from PySide6.QtWidgets import (
         QApplication, QAbstractItemView, QGridLayout, QHBoxLayout, QHeaderView,
         QLabel, QLineEdit, QMainWindow, QTreeWidget, QTreeWidgetItem,
-        QPushButton, QSlider, QVBoxLayout, QStackedWidget, QWidget,
+        QPushButton, QSlider, QVBoxLayout, QStackedWidget, QWidget, QComboBox,
     )
 except ImportError as error:
     raise RuntimeError(
         "The screen UI requires PySide6. Run src/requirements.py first."
     ) from error
 
-from .contracts import HandInputState, SettingSpec, TactileState
+from .contracts import HandInputState, SettingSpec, TactileFrame, TactileState
 from .grip_svg import read_grip_points
 from .debug import debug
 from .point_cloud_view import PointCloudPanel
@@ -64,6 +65,10 @@ class ImagePanel(QLabel):
         self._click_handler = click_handler
 
     def set_image(self, image):
+        if image is None:
+            self._pixmap = QPixmap()
+            self.clear()
+            return
         self._pixmap = _image_to_pixmap(image)
         self._refresh()
 
@@ -101,6 +106,14 @@ def _friendly_layer_name(layer):
     if layer.display_label:
         return layer.display_label
     return layer.name.rsplit(".", 1)[-1].replace("_", " ").replace("-", " ").title()
+
+
+def _recording_display_name(path):
+    """Format a recording filename for display without changing its path."""
+    name = Path(path).stem
+    if name.lower().endswith(("-flp", "_flp")):
+        name = name[:-4]
+    return re.sub(r"[-_]+", " ", name).strip()
 
 
 def _trace_image(layer):
@@ -235,6 +248,18 @@ class DebugPanel(QWidget):
     def focus_panel(self):
         """Give the panel focus without putting the cursor in the filter."""
         self.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def reset(self):
+        """Clear the displayed trace while a new compute session starts."""
+        self._snapshot = None
+        self._layers = {}
+        self._catalog = {}
+        self._tree_signature = None
+        self._tree.clear()
+        self._title.setText("Waiting for trace data")
+        self._stats.setText("")
+        self._info.setText("Waiting for compute data")
+        self._stack.setCurrentWidget(self._info)
 
     def set_snapshot(self, snapshot):
         self._snapshot = snapshot
@@ -530,12 +555,24 @@ class StatsPanel(QLabel):
 
 class ScreenShell(QMainWindow):
     def __init__(self, controller, worker, svg_path, hand_input,
-                 depth_view="disparity", recording=False, remote_port=None):
+                 depth_view="disparity", recording=False, remote_port=None,
+                 recording_path=None, recording_options=(), recording_changed=None):
         super().__init__()
         self.controller = controller
         self.worker = worker
         self.hand_input = hand_input
         self._recording = bool(recording)
+        self._recording_path = None if recording_path is None else Path(recording_path).resolve()
+        recording_paths = []
+        seen_recordings = set()
+        for path in recording_options:
+            resolved = Path(path).resolve()
+            if resolved not in seen_recordings:
+                seen_recordings.add(resolved)
+                recording_paths.append(resolved)
+        self._recording_options = tuple(recording_paths)
+        self._recording_changed = recording_changed
+        self._changing_recording = False
         self._timeline = PlaybackTimeline(self._recording)
         self._presentations = {}
         self._current_snapshot = None
@@ -590,6 +627,25 @@ class ScreenShell(QMainWindow):
             self._playback_bar.setObjectName("playbackBar")
             playback_layout = QHBoxLayout(self._playback_bar)
             playback_layout.setContentsMargins(6, 2, 6, 2)
+            playback_layout.addWidget(QLabel("Recording:"))
+            self._recording_selector = QComboBox()
+            self._recording_selector.setObjectName("recordingSelector")
+            for path in self._recording_options:
+                self._recording_selector.addItem(
+                    _recording_display_name(path), str(path)
+                )
+            if self._recording_path is not None:
+                current_index = self._recording_selector.findData(str(self._recording_path))
+                if current_index < 0:
+                    self._recording_selector.addItem(
+                        _recording_display_name(self._recording_path),
+                        str(self._recording_path),
+                    )
+                    current_index = self._recording_selector.count() - 1
+                self._recording_selector.setCurrentIndex(current_index)
+            self._recording_selector.currentIndexChanged[int].connect(
+                self._recording_selected
+            )
             self._playback_button = QPushButton("Pause")
             self._playback_button.clicked.connect(self._toggle_playback)
             self._playback_slider = QSlider(Qt.Orientation.Horizontal)
@@ -599,6 +655,7 @@ class ScreenShell(QMainWindow):
             self._playback_slider.sliderReleased.connect(self._slider_released)
             self._playback_slider.valueChanged.connect(self._slider_changed)
             self._playback_status = QLabel("Recording: waiting for frames")
+            playback_layout.addWidget(self._recording_selector)
             playback_layout.addWidget(self._playback_button)
             playback_layout.addWidget(self._playback_slider, 1)
             playback_layout.addWidget(self._playback_status)
@@ -623,6 +680,7 @@ class ScreenShell(QMainWindow):
             "QLabel#pointCloudHint, QLabel#pointCloudCount { color: #b9d0d0; }"
             "QWidget#playbackBar { background: #263b40; }"
             "QLabel#playbackBar { color: #b9d0d0; }"
+            "QComboBox#recordingSelector { background: #20282b; color: #eef3f3; padding: 4px; }"
         )
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
@@ -844,6 +902,64 @@ class ScreenShell(QMainWindow):
             debug("ui_key_press point_size=%s", size)
         else:
             super().keyPressEvent(event)
+
+    def _recording_selected(self, index):
+        if self._changing_recording:
+            return
+        selected = self._recording_selector.itemData(index)
+        if not selected:
+            return
+        path = Path(selected).resolve()
+        if path == self._recording_path:
+            return
+        if self._recording_changed is None:
+            return
+        previous = self._recording_path
+        self._changing_recording = True
+        try:
+            new_worker = self._recording_changed(path)
+            if new_worker is None:
+                raise RuntimeError("recording restart did not return a compute worker")
+            self.worker = new_worker
+            self._recording_path = path
+            self._recording_selector.blockSignals(True)
+            self._recording_selector.setCurrentIndex(index)
+            self._recording_selector.blockSignals(False)
+            self._reset_recording_display()
+        except Exception as error:
+            debug("recording_restart_failed path=%s error=%r", path, error)
+            self.header.setText(f"Recording error: {error}")
+            if previous is not None:
+                previous_index = self._recording_selector.findData(str(previous))
+                if previous_index >= 0:
+                    self._recording_selector.blockSignals(True)
+                    self._recording_selector.setCurrentIndex(previous_index)
+                    self._recording_selector.blockSignals(False)
+        finally:
+            self._changing_recording = False
+
+    def _reset_recording_display(self):
+        self._timeline = PlaybackTimeline(recording=True)
+        self._presentations.clear()
+        self._current_snapshot = None
+        self._current_output = None
+        self._initial_controller_update = False
+        self._follow_head = True
+        self._scrubbing = False
+        self._replaying_history = False
+        self._replay_deadline = None
+        self._playback_paused = False
+        self._clear_hand_input()
+        self.header.setText("Waiting for compute data")
+        self.info.setText("Waiting for lens output")
+        self.tactile.set_frame(TactileFrame.off())
+        self.depth_views.reset()
+        self.lens_view.set_image(None)
+        self.lens_view.setText("Waiting for lens view")
+        self.footer.setText("Waiting for compute data")
+        self._playback_button.setText("Pause")
+        self._playback_status.setText("Recording: waiting for frames")
+        self._set_slider_head()
 
     def _toggle_playback(self):
         if not self._recording:

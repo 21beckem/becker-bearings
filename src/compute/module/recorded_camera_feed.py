@@ -38,6 +38,22 @@ def recording_by_name(name: str) -> Path:
     raise FileNotFoundError(f"Recording not found: {name}")
 
 
+def available_recordings(directory=None) -> tuple[Path, ...]:
+    """Return the recordings available to the screen UI, sorted by filename."""
+    recordings_dir = (
+        Path(directory) if directory is not None
+        else Path(__file__).parent.parent / "recordings"
+    )
+    if not recordings_dir.is_dir():
+        return ()
+    return tuple(sorted(
+        (path.resolve() for path in recordings_dir.iterdir()
+         if path.is_file() and not path.name.startswith(".")
+         and path.suffix.lower() in {".avi", ".mp4", ".mov", ".mkv"}),
+        key=lambda path: path.name.casefold(),
+    ))
+
+
 
 class CameraFeed(LiveCameraFeed):
     """Read a saved recording in real time as left/right stereo pairs.

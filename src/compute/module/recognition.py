@@ -165,9 +165,11 @@ def parse_detections(arguments):
 class GeminiRecognitionService:
     """One-in-flight Gemini Live client owned by the compute runtime."""
 
-    def __init__(self, model="gemini-4-live", interval_s=1.0, api_key=None):
+    def __init__(self, model="gemini-4-live", interval_s=1.0,
+                 request_timeout_s=15.0, api_key=None):
         self.model = str(model)
         self.interval_s = max(1.0, float(interval_s))
+        self.request_timeout_s = max(1.0, float(request_timeout_s))
         self.api_key = api_key if api_key is not None else gemini_api_key()
         self._condition = Condition()
         self._result_lock = Lock()
@@ -433,62 +435,83 @@ class GeminiRecognitionService:
                             if context is None:
                                 return
                             self._sent_frames += 1
-                            await session.send_client_content(
-                                turns=types.Content(
-                                    role="user",
-                                    parts=[
-                                        types.Part(inline_data=types.Blob(
-                                            data=context.jpeg,
-                                            mime_type="image/jpeg",
-                                        )),
-                                        types.Part(text=(
-                                            f"frame_id={context.frame_id}. Inspect this frame "
-                                            "and call describe_objects exactly once."
-                                        )),
-                                    ],
+                            await asyncio.wait_for(
+                                session.send_client_content(
+                                    turns=types.Content(
+                                        role="user",
+                                        parts=[
+                                            types.Part(inline_data=types.Blob(
+                                                data=context.jpeg,
+                                                mime_type="image/jpeg",
+                                            )),
+                                            types.Part(text=(
+                                                f"frame_id={context.frame_id}. Inspect this frame "
+                                                "and call describe_objects exactly once."
+                                            )),
+                                        ],
+                                    ),
+                                    turn_complete=True,
                                 ),
-                                turn_complete=True,
+                                timeout=self.request_timeout_s,
                             )
                             handled_call = False
-                            async for message in session.receive():
-                                if message.tool_call:
-                                    responses = []
-                                    for call in message.tool_call.function_calls:
-                                        handled_call = True
-                                        if call.name != "describe_objects":
-                                            error = f"Unexpected function call: {call.name}"
-                                            self._publish_error(error)
-                                            result = {"status": "invalid", "error": error}
-                                        else:
-                                            try:
-                                                frame_id, detections = parse_detections(
-                                                    call.args
-                                                )
-                                                self._publish(frame_id, detections)
-                                                result = {"status": "accepted"}
-                                            except Exception as error:
+
+                            async def receive_turn():
+                                nonlocal handled_call
+                                async for message in session.receive():
+                                    if message.tool_call:
+                                        responses = []
+                                        for call in message.tool_call.function_calls:
+                                            handled_call = True
+                                            if call.name != "describe_objects":
+                                                error = f"Unexpected function call: {call.name}"
                                                 self._publish_error(error)
                                                 result = {
                                                     "status": "invalid",
-                                                    "error": str(error),
+                                                    "error": error,
                                                 }
-                                        responses.append(types.FunctionResponse(
-                                            id=call.id,
-                                            name=call.name,
-                                            response=result,
-                                            scheduling="SILENT",
-                                        ))
-                                    if responses:
-                                        await session.send_tool_response(
-                                            function_responses=responses
-                                        )
-                                content = message.server_content
-                                if content and content.turn_complete:
-                                    break
+                                            else:
+                                                try:
+                                                    frame_id, detections = parse_detections(
+                                                        call.args
+                                                    )
+                                                    self._publish(frame_id, detections)
+                                                    result = {"status": "accepted"}
+                                                except Exception as error:
+                                                    self._publish_error(error)
+                                                    result = {
+                                                        "status": "invalid",
+                                                        "error": str(error),
+                                                    }
+                                            responses.append(types.FunctionResponse(
+                                                id=call.id,
+                                                name=call.name,
+                                                response=result,
+                                                scheduling="SILENT",
+                                            ))
+                                        if responses:
+                                            await session.send_tool_response(
+                                                function_responses=responses
+                                            )
+                                    content = message.server_content
+                                    if content and content.turn_complete:
+                                        break
+
+                            await asyncio.wait_for(
+                                receive_turn(), timeout=self.request_timeout_s
+                            )
                             if not handled_call:
                                 self._publish_error(
                                     "Gemini completed a turn without returning object boxes"
                                 )
+                except asyncio.TimeoutError:
+                    self._publish_error(
+                        f"Gemini recognition timed out after "
+                        f"{self.request_timeout_s:g} seconds"
+                    )
+                    if self._stop.wait(delay_s):
+                        return
+                    delay_s = min(30.0, delay_s * 2.0)
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:

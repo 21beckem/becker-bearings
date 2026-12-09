@@ -70,6 +70,8 @@ newest frame, or replays cached history up to that frame first. Press `K` to
 toggle play/pause, `J` to step backward one frame, and `L` to step forward one
 frame. `J` and `L` pause playback; `L` at the newest frame processes exactly
 one more source frame. Playback controls are not shown for the live camera.
+The recording dropdown in the same bar restarts the complete session with a
+different bundled recording. It is not shown for the live camera.
 
 The initial active lens is `src/lenses/main_menu.py`. The keyboard simulator
 maps Up/Down or W/S to the single-axis joystick and Space/Enter to the button.

@@ -419,6 +419,13 @@ class AudioService:
             except Exception as error:
                 debug("audio_clip_stop_error error=%r", error)
 
+    def reset(self):
+        """Discard queued speech and stop the current utterance."""
+        self._stop_backend()
+        with self._lock:
+            self._queue = AudioQueue()
+            self.current_text = ""
+
     def close(self):
         self._stop.set()
         self._thread.join(timeout=1.0)

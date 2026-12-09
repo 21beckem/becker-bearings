@@ -48,7 +48,7 @@ def _draw_semantic_map(image, grid, semantic_map, pixels_per_cell, scale):
     if semantic_map is None:
         return image
     view = getattr(semantic_map, "last_view", None)
-    if view is not None:
+    if view is not None and getattr(semantic_map, "show_cone", True):
         center = _display_point(
             grid, view.x_m, view.z_m, pixels_per_cell, scale
         )
@@ -93,11 +93,12 @@ def _draw_semantic_map(image, grid, semantic_map, pixels_per_cell, scale):
         cv2.polylines(image, [corners], True, color, 2, cv2.LINE_AA)
         center = tuple(np.round(corners.mean(axis=0)).astype(int))
         label = f"{obj.name} #{obj.object_id}"
+        text_scale = float(getattr(semantic_map, "label_text_scale", 0.60))
         cv2.putText(image, label, (center[0] + 5, center[1] - 5),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.38, (12, 12, 12), 3,
+                    cv2.FONT_HERSHEY_SIMPLEX, text_scale, (12, 12, 12), 3,
                     cv2.LINE_AA)
         cv2.putText(image, label, (center[0] + 5, center[1] - 5),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.38, color, 1,
+                    cv2.FONT_HERSHEY_SIMPLEX, text_scale, color, 1,
                     cv2.LINE_AA)
     return image
 

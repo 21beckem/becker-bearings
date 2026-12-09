@@ -107,6 +107,8 @@ class SemanticMapSnapshot:
     map_epoch: int = 0
     removed_objects: int = 0
     recognition_status: object = None
+    show_cone: bool = True
+    label_text_scale: float = 0.60
 
 
 def _box_pixels(box_2d, shape):
@@ -233,6 +235,10 @@ class SemanticObjectMap:
         self.max_range_m = float(map_settings.get("max_range_m", 3.0))
         self.max_objects = max(1, int(settings.get("max_objects", 200)))
         self.cone_samples = max(3, int(settings.get("cone_samples", 9)))
+        self.show_cone = bool(settings.get("show_cone", True))
+        self.label_text_scale = max(
+            0.1, min(2.0, float(settings.get("label_text_scale", 0.60)))
+        )
         self._epochs = {0: {}}
         self._epoch = 0
         self._next_id = 1
@@ -388,5 +394,5 @@ class SemanticObjectMap:
                                key=lambda item: item.object_id))
         return SemanticMapSnapshot(
             objects, self._last_view, self._epoch, self._removed,
-            recognition_status,
+            recognition_status, self.show_cone, self.label_text_scale,
         )

@@ -56,6 +56,18 @@ class SemanticMapTests(unittest.TestCase):
             self.assertGreater(rule.removal_coverage, 0)
             self.assertLessEqual(rule.removal_coverage, 1)
 
+    def test_display_options_are_carried_into_map_snapshot(self):
+        semantic = SemanticObjectMap({
+            "map": {"min_range_m": 0.5, "max_range_m": 3.0},
+            "recognition": {
+                "show_cone": False,
+                "label_text_scale": 1.25,
+            },
+        })
+        snapshot = semantic.snapshot()
+        self.assertFalse(snapshot.show_cone)
+        self.assertEqual(snapshot.label_text_scale, 1.25)
+
     def test_recognized_object_becomes_persistent_oriented_box(self):
         self.semantic.observe(output(), (self.chair,))
         snapshot = self.semantic.snapshot()

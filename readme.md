@@ -43,10 +43,11 @@ Copy-Item .env.example .env.local
 .\begin.bat
 ```
 
-The default model, image interval, semantic object limit, and removal-cone
-sampling are configured in `src/compute/config.json`. Camera images are sent
-while the compute system is running and recognition is enabled; local depth and
-obstacle mapping continue if Gemini is unavailable. A process-level
+The default model, image interval, request timeout, semantic object limit,
+removal-cone sampling, cone visibility (`show_cone`), and map-label text size
+(`label_text_scale`) are configured in `src/compute/config.json`. Camera images
+are sent while the compute system is running and recognition is enabled; local
+depth and obstacle mapping continue if Gemini is unavailable. A process-level
 `GEMINI_API_KEY` still takes precedence when one is set.
 
 ## Development Environment

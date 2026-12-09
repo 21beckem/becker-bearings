@@ -185,6 +185,13 @@ class RecognitionTests(unittest.TestCase):
         self.assertFalse(service._thread.is_alive())
         service.close()
 
+    def test_service_timeout_is_configurable_and_has_safe_minimum(self):
+        service = GeminiRecognitionService(
+            api_key="test-key", request_timeout_s=0.01
+        )
+        self.assertEqual(service.request_timeout_s, 1.0)
+        service.close()
+
 
 if __name__ == "__main__":
     unittest.main()

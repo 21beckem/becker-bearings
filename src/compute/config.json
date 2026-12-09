@@ -29,8 +29,11 @@
     "enabled": true,
     "model": "gemini-4-live",
     "interval_s": 1.0,
+    "request_timeout_s": 10.0,
     "max_objects": 200,
-    "cone_samples": 9
+    "cone_samples": 9,
+    "show_cone": false,
+    "label_text_scale": 0.60
   },
   "map": {
     "size_m": 10.0,

@@ -97,6 +97,28 @@ class LensController:
         self._active.start(self._context)
         debug("lens_started lens_id=%s name=%s", lens_id, self._active.manifest.name)
 
+    def reset(self, lens_id):
+        """Reset lens and controller state while keeping shared resources open."""
+        if self._active is not None:
+            self._active.destroy()
+        self.stop_tactile()
+        reset_audio = getattr(self.audio, "reset", None)
+        if reset_audio is not None:
+            reset_audio()
+        self._active = None
+        self._previous_button_pressed = False
+        self._last_button_press_s = None
+        self._quick_menu = None
+        self._quick_menu_lens_id = None
+        self._quick_menu_editor = None
+        self._quick_menu_notice = ()
+        self._pending_entry_speech = None
+        self._entry_barrier_id = None
+        self._quick_menu_root = None
+        self.last_output = LensOutput()
+        self.tactile.send(TactileFrame.off())
+        self.start(lens_id)
+
     def update(self, snapshot, input_state):
         if self._active is None:
             return self.last_output
