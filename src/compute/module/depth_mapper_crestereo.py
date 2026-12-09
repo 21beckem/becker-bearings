@@ -134,8 +134,8 @@ class DepthMapper:
             blank = np.zeros((self._net.h, self._net.w, 3), np.uint8)  # network resizes to its own size anyway
             self._net.disparity(blank, blank)
 
-    def compute(self, left, right):
-        """Accept uint8 grayscale/BGR frames in left, right order. Never swaps eyes."""
+    def prepare(self, left, right):
+        """Validate, rectify, and scale one stereo pair for CREStereo."""
         for image in (left, right):
             if not isinstance(image, np.ndarray) or image.dtype != np.uint8:
                 raise ValueError("Frames must be uint8 NumPy images")
@@ -150,6 +150,10 @@ class DepthMapper:
         if self.scale != 1:
             left = cv2.resize(left, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_AREA)
             right = cv2.resize(right, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_AREA)
+        return left, right
+
+    def compute_prepared(self, left, right):
+        """Compute depth for a pair returned by :meth:`prepare`."""
         gray = _as_gray(left)
 
         t0 = time.perf_counter()
@@ -172,3 +176,7 @@ class DepthMapper:
         texture = cv2.boxFilter(np.abs(gradient), -1, (2 * self.block + 1, 2 * self.block + 1))
         confidence = np.where(disparity > 0, np.where(texture >= self._texture_min, 2, 1), 0).astype(np.uint8)
         return DepthResult(disparity, confidence, gray, self.Q, self.max_disparity)
+
+    def compute(self, left, right):
+        """Accept uint8 grayscale/BGR frames in left, right order. Never swaps eyes."""
+        return self.compute_prepared(*self.prepare(left, right))

@@ -82,3 +82,7 @@ For development control testing:
 The grip preview reflects the tactile frame sent through the screen tactile
 output. The current SVG preview preserves the grip's aspect ratio and contains
 it within its cell.
+
+## Important
+
+Never under **any** circumstances, are you allowed to open, read, edit, print, etc. `.env.local` in the root directory. If you MUST validate it, prompt the user to do so. NEVER view its contents!

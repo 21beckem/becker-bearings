@@ -27,6 +27,27 @@ Depending on what you're wanting to run, add these arguments:
 | `--remote` | Serve one LAN-only browser view of the developer window. |
 | `--remote-port <port>` | TCP port for the LAN remote window. Default: `1022`. |
 
+### Recognition lens
+
+The Recognition lens sends only images selected for CREStereo processing to
+Gemini Live. It pairs the returned boxes with that exact frame's CREStereo
+disparity, floor estimate, and pose before projecting labels into the 2D map.
+
+Copy `.env.example` to `.env.local`, then edit `.env.local` and add your Google
+AI Studio key. The local file is ignored by Git and must not be committed:
+
+```powershell
+Copy-Item .env.example .env.local
+# Edit .env.local so it contains: GEMINI_API_KEY=your-api-key
+.\begin.bat --lens recognition
+```
+
+The default model is `gemini-4-live`. Its model and image interval can be
+changed through the universal lens settings. Camera images leave the computer
+only while the Recognition lens is active; local depth and obstacle mapping
+continue if Gemini is unavailable. A process-level `GEMINI_API_KEY` still takes
+precedence when one is set.
+
 ## Development Environment
 
 To recreate the development environment, you need the following software and/or libraries with the specified versions:
@@ -38,5 +59,5 @@ To recreate the development environment, you need the following software and/or 
 The following items I plan to fix, improve, and/or add to this project in the future:
 
 * [ ] Add IMU for better pose tracking
-* [ ] 
-* [ ] 
+* [ ]
+* [ ]

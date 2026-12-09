@@ -103,6 +103,33 @@ def render_map(grid, pixels_per_cell=3, fov_deg=46.0,
     return image
 
 
+def render_recognition(grid, recognition, pixels_per_cell=3):
+    """Render world-space semantic labels without changing obstacle evidence."""
+    scale = display_grid_scale(grid)
+    image = render_map(
+        grid, pixels_per_cell=pixels_per_cell, display_grid_scale=scale
+    )
+    labels = () if recognition is None else getattr(recognition, "labels", ())
+    for label in labels:
+        x, y = _display_point(
+            grid, label.x_m, label.z_m, pixels_per_cell, scale
+        )
+        x, y = int(round(x)), int(round(y))
+        if not (0 <= x < image.shape[1] and 0 <= y < image.shape[0]):
+            continue
+        color = (40, 220, 255)
+        cv2.circle(image, (x, y), max(4, pixels_per_cell + 1), color, -1,
+                   cv2.LINE_AA)
+        text = f"{label.name} {label.distance_m:.1f}m"
+        text_x = min(max(2, x + 6), max(2, image.shape[1] - 120))
+        text_y = min(max(14, y - 7), image.shape[0] - 5)
+        cv2.putText(image, text, (text_x, text_y), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.42, (15, 15, 15), 3, cv2.LINE_AA)
+        cv2.putText(image, text, (text_x, text_y), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.42, color, 1, cv2.LINE_AA)
+    return image
+
+
 def render_finger_rays(grid, analysis, pixels_per_cell=3):
     """Render the four Finger Rays sectors over the top-down map."""
     image = render_map(grid, pixels_per_cell=pixels_per_cell,

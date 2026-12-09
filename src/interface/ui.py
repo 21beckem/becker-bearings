@@ -9,7 +9,8 @@ import numpy as np
 from compute.module.image_tools import ImageTools
 from compute.module.trace import TraceDisplayMode
 from compute.module.map_view import (
-    MAP_STATE_PALETTE, render_best_guess_navigator, render_finger_rays, render_map,
+    MAP_STATE_PALETTE, render_best_guess_navigator, render_finger_rays,
+    render_map, render_recognition,
 )
 
 try:
@@ -988,6 +989,9 @@ class ScreenShell(QMainWindow):
         elif output.view_mode == "finger_rays" and output.view_payload is not None:
             self.lens_view.set_image(
                 render_finger_rays(snapshot.obstacle_map, output.view_payload))
+        elif output.view_mode == "recognition" and output.view_payload is not None:
+            self.lens_view.set_image(
+                render_recognition(snapshot.obstacle_map, output.view_payload))
         elif (output.view_mode == "best_guess_navigator" and
               output.view_payload is not None):
             self.lens_view.set_image(

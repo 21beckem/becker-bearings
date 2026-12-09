@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 from threading import Event, Lock
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -31,6 +32,73 @@ def map_snapshot(states, origin_x=0.0, origin_z=0.0):
 
 
 class HybridRuntimeTests(unittest.TestCase):
+    def test_recognition_input_and_depth_share_one_crestereo_frame_id(self):
+        runtime = ComputeRuntime.__new__(ComputeRuntime)
+        runtime._cre_lock = Lock()
+        runtime._cre_busy = False
+        runtime._cre_disabled = False
+        runtime.trace_enabled = False
+        runtime._cre_generation = 0
+        runtime._cre_frame_id = 0
+        runtime._cre_published = None
+        runtime._cre_recognition_input = None
+        runtime._cre_recognition_output = None
+        runtime._cre_worker_generation = 0
+        runtime.tracker = SimpleNamespace(map_epoch=0)
+        inference_started = Event()
+        release = Event()
+
+        class Depth:
+            def prepare(self, left, right):
+                return left + 4, right + 4
+
+            def compute_prepared(self, left, right):
+                inference_started.set()
+                release.wait(2)
+                return SimpleNamespace(
+                    disparity=np.full(left.shape, 2, np.float32),
+                    confidence=np.full(left.shape, 2, np.uint8),
+                    gray=left,
+                    Q=np.eye(4),
+                    max_disparity=16,
+                )
+
+        runtime._cre_depth = Depth()
+        runtime._cre_ground = SimpleNamespace(
+            fit=lambda result, timestamp: "matched floor"
+        )
+        runtime._cre_grid = SimpleNamespace(
+            integrate=lambda *args: None,
+            snapshot=lambda: map_snapshot(np.zeros((4, 4), np.uint8)),
+        )
+        pose = Pose2D(1.0, 2.0)
+        runtime._start_cre(
+            np.array([[1, 2]], np.uint8),
+            np.array([[3, 4]], np.uint8),
+            5.0,
+            pose,
+        )
+
+        self.assertTrue(inference_started.wait(2))
+        frame_input = runtime._cre_recognition_input
+        self.assertIsNotNone(frame_input)
+        self.assertEqual(frame_input.frame_id, 0)
+        np.testing.assert_array_equal(frame_input.gray, [[5, 6]])
+        self.assertFalse(frame_input.gray.flags.writeable)
+        self.assertIsNone(runtime._cre_recognition_output)
+
+        release.set()
+        deadline = time.monotonic() + 2
+        while (runtime._cre_recognition_output is None and
+               time.monotonic() < deadline):
+            time.sleep(0.01)
+        frame_output = runtime._cre_recognition_output
+        self.assertIsNotNone(frame_output)
+        self.assertEqual(frame_output.frame_id, frame_input.frame_id)
+        self.assertEqual(frame_output.timestamp_s, frame_input.timestamp_s)
+        self.assertIs(frame_output.pose, pose)
+        np.testing.assert_array_equal(frame_output.result.gray, frame_input.gray)
+
     def test_trace_contains_only_published_cre_grid_before_overlay(self):
         runtime = ComputeRuntime.__new__(ComputeRuntime)
         runtime._cre_lock = Lock()

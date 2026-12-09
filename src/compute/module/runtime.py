@@ -6,6 +6,7 @@ import logging
 import os
 from threading import Lock, Thread
 
+import cv2
 import numpy as np
 
 from .benchmark import Benchmark
@@ -50,6 +51,26 @@ def overlay_map(opencv, crestereo):
 
 
 @dataclass(frozen=True)
+class CREStereoFrameInput:
+    """The exact left image accepted by one background CREStereo job."""
+
+    frame_id: int
+    timestamp_s: float
+    gray: np.ndarray
+
+
+@dataclass(frozen=True)
+class CREStereoFrameOutput:
+    """Depth and camera geometry matched to a CREStereo input frame."""
+
+    frame_id: int
+    timestamp_s: float
+    result: object
+    floor: FloorEstimate
+    pose: object
+
+
+@dataclass(frozen=True)
 class ComputeSnapshot:
     """One immutable compute result made available to a lens.
 
@@ -64,6 +85,8 @@ class ComputeSnapshot:
     obstacle_map: ObstacleMapSnapshot
     benchmark: dict
     trace: ComputeTrace | None = None
+    crestereo_input: CREStereoFrameInput | None = None
+    crestereo_output: CREStereoFrameOutput | None = None
 
 
 class ComputeRuntime:
@@ -84,13 +107,26 @@ class ComputeRuntime:
         self._cre_disabled = (not depth_settings.get("enable_crestero", True) or
                               not bool(depth_settings.get("model")))
         self._cre_generation = 0
+        self._cre_frame_id = 0
         self._cre_published = None
+        self._cre_recognition_input = None
+        self._cre_recognition_output = None
         self._cre_depth = None
         self._cre_ground = None
         self._cre_grid = None
         self._cre_worker_generation = None
 
-    def _process_cre(self, left, right, timestamp_s, pose, generation, map_epoch):
+    def _publish_cre_input(self, frame_id, timestamp_s, gray, generation):
+        image = np.array(gray, copy=True)
+        image.setflags(write=False)
+        with self._cre_lock:
+            if generation == self._cre_generation:
+                self._cre_recognition_input = CREStereoFrameInput(
+                    frame_id, timestamp_s, image
+                )
+
+    def _process_cre(self, left, right, timestamp_s, pose, generation, map_epoch,
+                     recognition_frame_id=None):
         try:
             if self._cre_depth is None:
                 from .depth_mapper_crestereo import DepthMapper as CREStereoDepthMapper
@@ -111,7 +147,22 @@ class ComputeRuntime:
                     self._cre_grid = ObstacleMap(self.config)
                 self._cre_grid.reset_local(map_epoch)
                 self._cre_worker_generation = generation
-            result = self._cre_depth.compute(left, right)
+            if hasattr(self._cre_depth, "prepare"):
+                left, right = self._cre_depth.prepare(left, right)
+                if recognition_frame_id is not None:
+                    gray = (cv2.cvtColor(left, cv2.COLOR_BGR2GRAY)
+                            if left.ndim == 3 else left)
+                    self._publish_cre_input(
+                        recognition_frame_id, timestamp_s, gray, generation
+                    )
+                result = self._cre_depth.compute_prepared(left, right)
+            else:
+                result = self._cre_depth.compute(left, right)
+                if (recognition_frame_id is not None and
+                        getattr(result, "gray", None) is not None):
+                    self._publish_cre_input(
+                        recognition_frame_id, timestamp_s, result.gray, generation
+                    )
             floor = self._cre_ground.fit(result, timestamp_s)
             self._cre_grid.integrate(result, floor, pose, timestamp_s)
             snapshot = self._cre_grid.snapshot()
@@ -127,6 +178,10 @@ class ComputeRuntime:
                     self._cre_published = (
                         generation, timestamp_s, snapshot, disparity,
                         result.max_disparity, cloud)
+                    if recognition_frame_id is not None:
+                        self._cre_recognition_output = CREStereoFrameOutput(
+                            recognition_frame_id, timestamp_s, result, floor, pose
+                        )
         except Exception:
             _log.exception("CREStereo background mapping failed")
         finally:
@@ -141,11 +196,13 @@ class ComputeRuntime:
                 return
             self._cre_busy = True
             generation = self._cre_generation
+            frame_id = getattr(self, "_cre_frame_id", 0)
+            self._cre_frame_id = frame_id + 1
         try:
             # The capture buffer can be reused while the worker is still running.
             Thread(target=self._process_cre,
                    args=(left.copy(), right.copy(), timestamp_s, pose,
-                         generation, self.tracker.map_epoch),
+                         generation, self.tracker.map_epoch, frame_id),
                    name="crestereo-mapping", daemon=True).start()
         except Exception:
             with self._cre_lock:
@@ -223,11 +280,16 @@ class ComputeRuntime:
                 with self._cre_lock:
                     self._cre_generation += 1
                     self._cre_published = None
+                    self._cre_recognition_input = None
+                    self._cre_recognition_output = None
             if self.trace_enabled:
                 self.grid.integrate(result, floor, pose, timestamp_s, trace=trace)
             else:
                 self.grid.integrate(result, floor, pose, timestamp_s)
         self._start_cre(left, right, timestamp_s, pose)
+        with self._cre_lock:
+            crestereo_input = self._cre_recognition_input
+            crestereo_output = self._cre_recognition_output
         if self.trace_enabled:
             # Keep the developer cloud in the same immutable trace as the
             # pipeline layers. The normal runtime path does not pay for this
@@ -241,6 +303,8 @@ class ComputeRuntime:
             obstacle_map=self._merged_map(timestamp_s, trace),
             benchmark=self.benchmark.results(),
             trace=trace if self.trace_enabled else None,
+            crestereo_input=crestereo_input,
+            crestereo_output=crestereo_output,
         )
 
     def finish(self):
