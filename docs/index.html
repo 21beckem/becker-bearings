@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#fbf8f2" />
+    <title>Becker Bearings — Turn space into touch</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to the landing page</a>
+
+    <header class="site-header" id="top">
+      <a class="brand" href="#top" aria-label="Becker Bearings home">
+        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="32" cy="32" r="22" />
+          <path class="brand-point brand-point-n" d="M32 3 38 28 32 32 26 28Z" />
+          <path class="brand-point brand-point-s" d="m32 61-6-25 6-4 6 4Z" />
+          <path class="brand-point brand-point-e" d="m61 32-25 6-4-6 4-6Z" />
+          <path class="brand-point brand-point-w" d="M3 32 28 26l4 6-4 6Z" />
+          <circle class="brand-center" cx="32" cy="32" r="4" />
+        </svg>
+        <span class="brand-name">Becker Bearings</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="#how-it-works">What it is</a>
+        <a href="#how-it-works">How it works</a>
+        <a href="#compare">Compare</a>
+        <a class="nav-cta" href="#build-on-it">Build on it</a>
+      </nav>
+    </header>
+
+    <main id="main-content">
+      <section class="hero" aria-labelledby="hero-title">
+        <svg class="compass-watermark" viewBox="0 0 520 520" aria-hidden="true">
+          <circle cx="260" cy="260" r="220" />
+          <path d="m260 8 42 210-42 42-42-42Z" />
+          <path d="m260 512-42-210 42-42 42 42Z" />
+          <path d="m8 260 210-42 42 42-42 42Z" />
+          <path d="m512 260-210 42-42-42 42-42Z" />
+        </svg>
+
+        <div class="hero-copy">
+          <h1 id="hero-title">Turn space<br />into <em>touch.</em></h1>
+          <p class="hero-description">
+            A tactile interface that translates your surroundings into a 20-point
+            hand grip.
+          </p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="#how-it-works">See how it works <span aria-hidden="true">→</span></a>
+            <a class="button button-secondary" href="#build-on-it">Build on it</a>
+          </div>
+        </div>
+
+        <div class="grip-stage" aria-label="A tactile hand grip with twenty illuminated points">
+          <div class="grip-art">
+            <img class="hero-hand" src="assets/hand.png" alt="An open hand-shaped tactile grip with twenty contact points">
+            <span class="tactile-point point-coral" style="--x: 33%;--y: 13%;"></span>
+            <span class="tactile-point point-coral" style="--x: 37%;--y: 29%;"></span>
+            <span class="tactile-point point-coral" style="--x: 41%;--y: 46%;"></span>
+            <span class="tactile-point point-coral" style="--x: 40%;--y: 58%;"></span>
+            <span class="tactile-point point-coral" style="--x: 33%;--y: 68%;"></span>
+          
+            <span class="tactile-point point-coral" style="--x: 54%;--y: 8%;"></span>
+            <span class="tactile-point point-coral" style="--x: 54%;--y: 26%;"></span>
+            <span class="tactile-point point-coral" style="--x: 55%;--y: 44%;"></span>
+            <span class="tactile-point point-coral" style="--x: 53%;--y: 57%;"></span>
+            <span class="tactile-point point-coral" style="--x: 45%;--y: 73%;"></span>
+          
+            <span class="tactile-point point-coral" style="--x: 75%;--y: 13%;"></span>
+            <span class="tactile-point point-coral" style="--x: 71%;--y: 30%;"></span>
+            <span class="tactile-point point-coral" style="--x: 67%;--y: 47%;"></span>
+            <span class="tactile-point point-coral" style="--x: 63%;--y: 63%;"></span>
+            <span class="tactile-point point-coral" style="--x: 58%;--y: 76%;"></span>
+          
+            <span class="tactile-point point-coral" style="--x: 93%;--y: 25%;"></span>
+            <span class="tactile-point point-coral" style="--x: 87%;--y: 39%;"></span>
+            <span class="tactile-point point-coral" style="--x: 80%;--y: 53%;"></span>
+            <span class="tactile-point point-coral" style="--x: 76%;--y: 62%;"></span>
+            <span class="tactile-point point-coral" style="--x: 70%;--y: 74%;"></span>
+          
+          </div>
+        </div>
+
+        <figure class="map-card" id="map-preview">
+          <div class="map-frame">
+            <img class="map-image" src="assets/map-preview.png" alt="A pixel-style navigation map showing a green walkable area, a red obstacle, a blue textured area, and colored range rays from the user." />
+            <div class="map-legend" aria-label="Map legend">
+              <span><i class="legend-user"></i>You</span>
+              <span><i class="legend-obstacle"></i>Obstacle</span>
+              <span><i class="legend-surface"></i>Surface</span>
+              <span><i class="legend-ray"></i>Path</span>
+            </div>
+          </div>
+        </figure>
+      </section>
+
+      <section class="explore-strip" id="how-it-works" aria-label="Explore Becker Bearings">
+        <p>Navigation for the blind, through real space and real touch.</p>
+        <nav class="quick-links" aria-label="Explore links">
+          <a href="#how-it-works">How it works <span aria-hidden="true">→</span></a>
+          <a href="#compare">Compare the field <span aria-hidden="true">→</span></a>
+          <a href="#build-on-it">Build a lens <span aria-hidden="true">→</span></a>
+        </nav>
+      </section>
+
+      <section class="visually-hidden-section" id="compare" aria-label="Comparison section placeholder">
+        <h2>Compare the field</h2>
+        <p>The comparison experience will be added here.</p>
+      </section>
+      <section class="visually-hidden-section" id="build-on-it" aria-label="Build on it section placeholder">
+        <h2>Build on it</h2>
+        <p>The open-source lens and engineering details will be added here.</p>
+      </section>
+    </main>
+
+    <footer id="footer">
+      <p>Becker Bearings · an open tactile navigation project</p>
+    </footer>
+  </body>
+</html>
