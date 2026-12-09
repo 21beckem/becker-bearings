@@ -37,13 +37,13 @@
     "max_objects": 200,
     "cone_samples": 9,
     "show_cone": false,
-    "label_text_scale": 0.60
+    "label_text_scale": 0.80
   },
   "map": {
     "size_m": 10.0,
     "cell_m": 0.06,
     "recenter_margin_m": 3.5,
-    "display_grid_scale": 1.0,
+    "display_grid_scale": 0.75,
     "sample_stride": 3,
     "min_range_m": 0.5,
     "max_range_m": 3.0,
