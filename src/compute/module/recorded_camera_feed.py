@@ -26,16 +26,16 @@ def recording_by_name(name: str) -> Path:
         return name
     if not name:
         raise ValueError("Recording name must be non-empty")
-    filename = (Path(__file__).parent.parent / "recordings" / name).resolve()
-    if filename.is_file():
-        return filename
-    filename = filename.with_suffix(".avi")
-    if filename.is_file():
-        return filename
-    filename = filename.with_name(filename.stem + "-flp.avi")
-    if filename.is_file():
-        return filename
-    raise FileNotFoundError(f"Recording not found: {name}")
+    ogFilename = (Path(__file__).parent.parent / "recordings" / name).resolve()
+    if ogFilename.is_file():
+        return ogFilename
+    filenameWithSuffix = ogFilename.with_suffix(".avi")
+    if filenameWithSuffix.is_file():
+        return filenameWithSuffix
+    filenameWithFlip = filenameWithSuffix.with_name(filenameWithSuffix.stem + "-flp.avi")
+    if filenameWithFlip.is_file():
+        return filenameWithFlip
+    return ogFilename
 
 
 def available_recordings(directory=None) -> tuple[Path, ...]:
@@ -179,6 +179,9 @@ def main():
     parser.add_argument("-o", "--output", type=str, default=default_recording,
                         help="AVI file to write (default: in the cloud-scan directory)")
     args = parser.parse_args()
+    if not args.output.endswith(".avi"):
+        args.output += ".avi"
+    output_file = Path(args.output).resolve()
 
     output_file = recording_by_name(args.output)
     if output_file.exists():
@@ -186,6 +189,7 @@ def main():
         if answer.strip().lower() not in {"y", "yes"}:
             print("Recording cancelled.")
             return
+    print(f"Recording stereo camera to {output_file.name}...")
 
     output = record_video(config["camera"], output_file)
     print(f"Saved recording to {output}")
