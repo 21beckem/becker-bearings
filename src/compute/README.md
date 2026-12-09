@@ -76,7 +76,7 @@ the uncommon tuning switches, diagnostics, and alternate cloud renders have been
 
 To capture a stereo recording, run `python -m module.recorded_camera_feed -o <name>`
 from the `binocular/cloud-scan` directory. The existing default clip is at
-`cloud-scan/recordings/apartment-1-flp.avi`. The live preview shows the whole stereo frame;
+`cloud-scan/recordings/apartment-walk-through-hall.avi`. The live preview shows the whole stereo frame;
 press Esc in that window to stop and save the recording. The window's existing Q and
 close-button controls also stop it. To replay it in
 another script, replace `from module.camera_feed import CameraFeed` with

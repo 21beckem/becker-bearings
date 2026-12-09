@@ -14,14 +14,13 @@ from pathlib import Path
 from threading import Condition, Event, Lock, Thread
 import time
 
+from .semantic_map import OBJECT_RULES
+
 import cv2
 import numpy as np
 
 
-OBJECT_NAMES = (
-    "chair", "door", "table", "stairs-up", "stairs-down",
-    "step-up", "step-down", "person", "bag",
-)
+OBJECT_NAMES = OBJECT_RULES.keys()
 
 LOCAL_ENV_FILENAME = ".env.local"
 

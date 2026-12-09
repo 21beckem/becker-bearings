@@ -671,6 +671,7 @@ class ScreenShell(QMainWindow):
             playback_layout.addWidget(QLabel("Recording:"))
             self._recording_selector = QComboBox()
             self._recording_selector.setObjectName("recordingSelector")
+            self._recording_selector.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             for path in self._recording_options:
                 self._recording_selector.addItem(
                     _recording_display_name(path), str(path)
@@ -687,13 +688,20 @@ class ScreenShell(QMainWindow):
             self._recording_selector.currentIndexChanged[int].connect(
                 self._recording_selected
             )
+            self._recording_selector.activated[int].connect(
+                lambda _index: self._restore_keyboard_focus()
+            )
             self._playback_button = QPushButton("Pause")
+            self._playback_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self._playback_button.clicked.connect(self._toggle_playback)
+            self._playback_button.clicked.connect(self._restore_keyboard_focus)
             self._playback_slider = QSlider(Qt.Orientation.Horizontal)
+            self._playback_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self._playback_slider.setMinimum(0)
             self._playback_slider.setMaximum(0)
             self._playback_slider.sliderPressed.connect(self._slider_pressed)
             self._playback_slider.sliderReleased.connect(self._slider_released)
+            self._playback_slider.sliderReleased.connect(self._restore_keyboard_focus)
             self._playback_slider.valueChanged.connect(self._slider_changed)
             self._playback_status = QLabel("Recording: waiting for frames")
             playback_layout.addWidget(self._recording_selector)
@@ -763,6 +771,10 @@ class ScreenShell(QMainWindow):
     def _adjust_point_size(self, delta):
         size = self.depth_views.adjust_point_size(delta)
         debug("ui_point_size size=%s", size)
+
+    def _restore_keyboard_focus(self):
+        """Keep playback controls from becoming the keyboard event target."""
+        QTimer.singleShot(0, self.depth_views.focus_panel)
 
     def _publish_remote_frame(self):
         if self.remote_server is None or not self.remote_server.has_client:
@@ -930,9 +942,16 @@ class ScreenShell(QMainWindow):
                 Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter)):
             return
         joystick = 0.0
-        if key in (Qt.Key_Up, Qt.Key_W):
+        # The physical joystick and W/S simulator mapping remain unchanged.
+        # Arrow keys use screen-navigation semantics, where Up moves toward
+        # the previous option and Down moves toward the next option.
+        if key == Qt.Key_Up:
+            joystick = -1.0
+        elif key == Qt.Key_Down:
             joystick = 1.0
-        elif key in (Qt.Key_Down, Qt.Key_S):
+        elif key == Qt.Key_W:
+            joystick = 1.0
+        elif key == Qt.Key_S:
             joystick = -1.0
         if joystick:
             debug("ui_key_press key=%s joystick=%s", key, joystick)

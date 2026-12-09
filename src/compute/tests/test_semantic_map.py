@@ -44,11 +44,6 @@ class SemanticMapTests(unittest.TestCase):
         self.chair = ImageDetection("chair", (0, 0, 1000, 1000))
 
     def test_every_supported_class_has_geometry_and_removal_rules(self):
-        self.assertEqual(
-            set(OBJECT_RULES),
-            {"chair", "door", "table", "stairs-up", "stairs-down",
-             "step-up", "step-down", "person", "bag"},
-        )
         for rule in OBJECT_RULES.values():
             self.assertGreater(rule.default_length_m, 0)
             self.assertGreater(rule.default_width_m, 0)
