@@ -7,6 +7,7 @@ import numpy as np
 
 from .image_tools import ImageTools
 from .obstacle_map import ObstacleMap
+from .semantic_map import OBJECT_RULES
 from .trace import ComputeTrace
 
 
@@ -43,8 +44,66 @@ def _display_point(grid, x_m, z_m, pixels_per_cell, scale=1.0):
     )
 
 
+def _draw_semantic_map(image, grid, semantic_map, pixels_per_cell, scale):
+    if semantic_map is None:
+        return image
+    view = getattr(semantic_map, "last_view", None)
+    if view is not None:
+        center = _display_point(
+            grid, view.x_m, view.z_m, pixels_per_cell, scale
+        )
+        angles = np.linspace(
+            view.yaw_rad - view.hfov_rad / 2,
+            view.yaw_rad + view.hfov_rad / 2,
+            32,
+        )
+        arc = [
+            _display_point(
+                grid,
+                view.x_m + view.max_range_m * math.sin(angle),
+                view.z_m + view.max_range_m * math.cos(angle),
+                pixels_per_cell,
+                scale,
+            )
+            for angle in angles
+        ]
+        cone = np.array([center, *arc], np.int32)
+        overlay = image.copy()
+        cv2.fillPoly(overlay, [cone], (90, 85, 40))
+        image = cv2.addWeighted(overlay, 0.10, image, 0.90, 0)
+        cv2.polylines(image, [cone], True, (150, 140, 65), 1, cv2.LINE_AA)
+
+    for obj in getattr(semantic_map, "objects", ()):
+        rule = OBJECT_RULES.get(obj.name)
+        if rule is None:
+            continue
+        corners = np.array([
+            _display_point(grid, x_m, z_m, pixels_per_cell, scale)
+            for x_m, z_m in obj.corners()
+        ], np.int32)
+        if not np.any(
+            (corners[:, 0] >= 0) & (corners[:, 0] < image.shape[1]) &
+            (corners[:, 1] >= 0) & (corners[:, 1] < image.shape[0])
+        ):
+            continue
+        color = rule.color_bgr
+        overlay = image.copy()
+        cv2.fillPoly(overlay, [corners], color)
+        image = cv2.addWeighted(overlay, 0.18, image, 0.82, 0)
+        cv2.polylines(image, [corners], True, color, 2, cv2.LINE_AA)
+        center = tuple(np.round(corners.mean(axis=0)).astype(int))
+        label = f"{obj.name} #{obj.object_id}"
+        cv2.putText(image, label, (center[0] + 5, center[1] - 5),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.38, (12, 12, 12), 3,
+                    cv2.LINE_AA)
+        cv2.putText(image, label, (center[0] + 5, center[1] - 5),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.38, color, 1,
+                    cv2.LINE_AA)
+    return image
+
+
 def render_map(grid, pixels_per_cell=3, fov_deg=46.0,
-               display_grid_scale=1.0):
+               display_grid_scale=1.0, semantic_map=None):
     """Return a BGR top-down image; forward world Z points toward image top."""
     states = grid.state_grid()
     image = np.flipud(MAP_STATE_PALETTE[states])
@@ -97,43 +156,21 @@ def render_map(grid, pixels_per_cell=3, fov_deg=46.0,
             end = (int(round(x + length * math.sin(angle))),
                    int(round(y - length * math.cos(angle))))
             cv2.line(image, (x, y), end, color, 1, cv2.LINE_AA)
+    image = _draw_semantic_map(
+        image, grid, semantic_map, pixels_per_cell, display_grid_scale
+    )
     cv2.putText(image, "green: floor  teal: walked  amber: remembered",
                 (5, image.shape[0] - 8), cv2.FONT_HERSHEY_SIMPLEX,
                 0.32 * pixels_per_cell / 3, (240, 240, 240), 1, cv2.LINE_AA)
     return image
 
 
-def render_recognition(grid, recognition, pixels_per_cell=3):
-    """Render world-space semantic labels without changing obstacle evidence."""
-    scale = display_grid_scale(grid)
-    image = render_map(
-        grid, pixels_per_cell=pixels_per_cell, display_grid_scale=scale
-    )
-    labels = () if recognition is None else getattr(recognition, "labels", ())
-    for label in labels:
-        x, y = _display_point(
-            grid, label.x_m, label.z_m, pixels_per_cell, scale
-        )
-        x, y = int(round(x)), int(round(y))
-        if not (0 <= x < image.shape[1] and 0 <= y < image.shape[0]):
-            continue
-        color = (40, 220, 255)
-        cv2.circle(image, (x, y), max(4, pixels_per_cell + 1), color, -1,
-                   cv2.LINE_AA)
-        text = f"{label.name} {label.distance_m:.1f}m"
-        text_x = min(max(2, x + 6), max(2, image.shape[1] - 120))
-        text_y = min(max(14, y - 7), image.shape[0] - 5)
-        cv2.putText(image, text, (text_x, text_y), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.42, (15, 15, 15), 3, cv2.LINE_AA)
-        cv2.putText(image, text, (text_x, text_y), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.42, color, 1, cv2.LINE_AA)
-    return image
-
-
-def render_finger_rays(grid, analysis, pixels_per_cell=3):
+def render_finger_rays(grid, analysis, pixels_per_cell=3, semantic_map=None):
     """Render the four Finger Rays sectors over the top-down map."""
-    image = render_map(grid, pixels_per_cell=pixels_per_cell,
-                       fov_deg=analysis.hfov_deg)
+    image = render_map(
+        grid, pixels_per_cell=pixels_per_cell, fov_deg=analysis.hfov_deg,
+        semantic_map=semantic_map,
+    )
     if grid.pose is None:
         cv2.putText(image, "waiting for pose", (8, 22),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 220, 255), 1,
@@ -212,12 +249,14 @@ def render_finger_rays(grid, analysis, pixels_per_cell=3):
     return image
 
 
-def render_best_guess_navigator(grid, selection, pixels_per_cell=3):
+def render_best_guess_navigator(grid, selection, pixels_per_cell=3,
+                                semantic_map=None):
     """Render the selected destination without implying a generated path."""
     scale = display_grid_scale(grid)
     image = render_map(
         grid, pixels_per_cell=pixels_per_cell,
         display_grid_scale=scale,
+        semantic_map=semantic_map,
     )
     destination = getattr(selection, "destination", None)
     if grid.pose is None:

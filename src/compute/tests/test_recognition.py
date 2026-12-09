@@ -7,8 +7,9 @@ import numpy as np
 
 from compute.module.recognition import (
     GeminiRecognitionService, ImageDetection, gemini_api_key,
-    parse_detections, parse_env_value, project_detection,
+    parse_detections, parse_env_value,
 )
+from compute.module.semantic_map import project_object
 
 
 class RecognitionTests(unittest.TestCase):
@@ -102,20 +103,22 @@ class RecognitionTests(unittest.TestCase):
             pose=SimpleNamespace(x_m=2.0, z_m=3.0,
                                  yaw_rad=0.0, tracking_ok=True),
         )
-        label = project_detection(
+        projected = project_object(
             snapshot, ImageDetection("door", (0, 0, 1000, 1000))
         )
-        self.assertIsNotNone(label)
-        self.assertEqual(label.name, "door")
-        self.assertAlmostEqual(label.z_m, 4.0)
-        self.assertGreater(label.x_m, 2.0)
+        self.assertIsNotNone(projected)
+        self.assertEqual(projected.name, "door")
+        self.assertAlmostEqual(projected.z_m, 4.0)
+        self.assertGreater(projected.x_m, 2.0)
+        self.assertGreaterEqual(projected.length_m, 0.60)
+        self.assertGreaterEqual(projected.width_m, 0.08)
 
     def test_projection_requires_tracking_and_floor_geometry(self):
         snapshot = SimpleNamespace(
             pose=SimpleNamespace(tracking_ok=False),
             floor=SimpleNamespace(usable=False),
         )
-        self.assertIsNone(project_detection(
+        self.assertIsNone(project_object(
             snapshot, ImageDetection("person", (0, 0, 1000, 1000))
         ))
 

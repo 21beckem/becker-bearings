@@ -17,8 +17,6 @@ import time
 import cv2
 import numpy as np
 
-from .map_geometry import camera_to_gravity, gravity_to_world_xz
-
 
 OBJECT_NAMES = (
     "chair", "door", "table", "stairs-up", "stairs-down",
@@ -68,19 +66,9 @@ class ImageDetection:
 
 
 @dataclass(frozen=True)
-class MapLabel:
-    name: str
-    x_m: float
-    z_m: float
-    distance_m: float
-    box_2d: tuple[int, int, int, int]
-
-
-@dataclass(frozen=True)
 class RecognitionResult:
     frame_id: int | None = None
     timestamp_s: float | None = None
-    labels: tuple[MapLabel, ...] = ()
     detections: tuple[ImageDetection, ...] = ()
     status: str = "waiting"
     error: str = ""
@@ -95,6 +83,17 @@ class _FrameContext:
     timestamp_s: float
     jpeg: bytes
     queued_s: float
+
+
+@dataclass(frozen=True)
+class RecognitionObservation:
+    """One Gemini result paired with the exact CREStereo frame output."""
+
+    frame_id: int
+    timestamp_s: float
+    output: object
+    detections: tuple[ImageDetection, ...]
+    latency_ms: float
 
 
 DESCRIBE_OBJECTS_FUNCTION = {
@@ -163,92 +162,8 @@ def parse_detections(arguments):
     return frame_id, tuple(detections)
 
 
-def _box_pixels(box_2d, shape):
-    height, width = shape[:2]
-    ymin, xmin, ymax, xmax = box_2d
-    left = int(np.floor(xmin * width / 1000.0))
-    right = int(np.ceil(xmax * width / 1000.0))
-    top = int(np.floor(ymin * height / 1000.0))
-    bottom = int(np.ceil(ymax * height / 1000.0))
-    left, right = np.clip((left, right), 0, width)
-    top, bottom = np.clip((top, bottom), 0, height)
-    return int(top), int(left), int(bottom), int(right)
-
-
-def project_detection(snapshot, detection, min_pixels=8):
-    """Lift one image box into the tracked world map using stereo evidence.
-
-    The central/lower portion of the box reduces background leakage.  From that
-    region, the nearest coherent depth layer is selected rather than trusting a
-    single (often noisy) center pixel.
-    """
-    if snapshot is None or not getattr(snapshot.pose, "tracking_ok", False):
-        return None
-    floor = snapshot.floor
-    if (not getattr(floor, "usable", False) or floor.rotation_grav_cam is None or
-            floor.height_m is None):
-        return None
-    result = snapshot.result
-    top, left, bottom, right = _box_pixels(detection.box_2d, result.disparity.shape)
-    if bottom - top < 2 or right - left < 2:
-        return None
-
-    # Prefer pixels likely to belong to the object, not background exposed at
-    # the top and sides of a loose generative-model box.
-    box_h, box_w = bottom - top, right - left
-    roi_top = top + int(round(0.30 * box_h))
-    roi_bottom = top + max(1, int(round(0.92 * box_h)))
-    roi_left = left + int(round(0.18 * box_w))
-    roi_right = left + max(1, int(round(0.82 * box_w)))
-    disparity = result.disparity[roi_top:roi_bottom, roi_left:roi_right]
-    confidence = result.confidence[roi_top:roi_bottom, roi_left:roi_right]
-    rows, cols = np.nonzero((disparity > 0) & (confidence >= 1))
-    if len(rows) < min_pixels:
-        return None
-    rows = rows + roi_top
-    cols = cols + roi_left
-    disp = result.disparity[rows, cols].astype(np.float64)
-    pixels = np.stack((cols, rows, disp, np.ones_like(disp)))
-    homogeneous = np.asarray(result.Q, np.float64) @ pixels
-    w = homogeneous[3]
-    valid = np.isfinite(homogeneous).all(axis=0) & (w > 1e-9)
-    if np.count_nonzero(valid) < min_pixels:
-        return None
-    points = (homogeneous[:3, valid] / w[valid]).T
-    points = points[np.isfinite(points).all(axis=1) & (points[:, 2] > 0)]
-    if len(points) < min_pixels:
-        return None
-
-    foreground = float(np.percentile(points[:, 2], 25))
-    tolerance = max(0.15, foreground * 0.12)
-    cluster = points[points[:, 2] <= foreground + tolerance]
-    if len(cluster) < min_pixels:
-        return None
-    point_cam = np.median(cluster, axis=0)
-    point_grav = camera_to_gravity(
-        point_cam, floor.rotation_grav_cam, floor.height_m
-    )
-    x_world, z_world = gravity_to_world_xz(point_grav, snapshot.pose)
-    distance = float(np.hypot(x_world - snapshot.pose.x_m,
-                              z_world - snapshot.pose.z_m))
-    if not np.isfinite((x_world, z_world, distance)).all():
-        return None
-    return MapLabel(
-        detection.name, float(x_world), float(z_world), distance,
-        detection.box_2d,
-    )
-
-
-def project_detections(snapshot, detections):
-    return tuple(
-        label for label in (
-            project_detection(snapshot, detection) for detection in detections
-        ) if label is not None
-    )
-
-
 class GeminiRecognitionService:
-    """One-in-flight Gemini Live client owned by the Recognition lens."""
+    """One-in-flight Gemini Live client owned by the compute runtime."""
 
     def __init__(self, model="gemini-4-live", interval_s=1.0, api_key=None):
         self.model = str(model)
@@ -261,6 +176,7 @@ class GeminiRecognitionService:
         self._contexts = {}
         self._depth_outputs = {}
         self._detections = {}
+        self._completed = []
         self._last_seen_frame_id = -1
         self._last_queued_s = -float("inf")
         self._last_sent_s = -float("inf")
@@ -353,6 +269,13 @@ class GeminiRecognitionService:
         with self._result_lock:
             return self._result
 
+    def drain_completed(self):
+        """Return completed observations for compute-thread integration."""
+        with self._result_lock:
+            completed = tuple(self._completed)
+            self._completed.clear()
+            return completed
+
     def close(self):
         self._stop.set()
         with self._condition:
@@ -432,16 +355,17 @@ class GeminiRecognitionService:
             )
 
     def _publish_complete(self, context, output, detections):
-        labels = project_detections(output, detections)
-        status = "ready" if labels else ("unprojected" if detections else "clear")
         latency_ms = (time.monotonic() - context.queued_s) * 1000.0
         with self._result_lock:
+            self._completed.append(RecognitionObservation(
+                context.frame_id, output.timestamp_s, output, detections,
+                latency_ms,
+            ))
             self._result = RecognitionResult(
                 frame_id=context.frame_id,
                 timestamp_s=output.timestamp_s,
-                labels=labels,
                 detections=detections,
-                status=status,
+                status="ready" if detections else "clear",
                 sent_frames=self._sent_frames,
                 received_frames=self._received_frames,
                 latency_ms=latency_ms,

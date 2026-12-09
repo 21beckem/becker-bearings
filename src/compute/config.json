@@ -25,6 +25,13 @@
     "enable_crestero": true,
     "model": "models\\crestereo_init_iter2_240x320.onnx"
   },
+  "recognition": {
+    "enabled": true,
+    "model": "gemini-4-live",
+    "interval_s": 1.0,
+    "max_objects": 200,
+    "cone_samples": 9
+  },
   "map": {
     "size_m": 10.0,
     "cell_m": 0.06,

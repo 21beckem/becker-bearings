@@ -27,11 +27,12 @@ Depending on what you're wanting to run, add these arguments:
 | `--remote` | Serve one LAN-only browser view of the developer window. |
 | `--remote-port <port>` | TCP port for the LAN remote window. Default: `1022`. |
 
-### Recognition lens
+### Recognition system
 
-The Recognition lens sends only images selected for CREStereo processing to
-Gemini Live. It pairs the returned boxes with that exact frame's CREStereo
-disparity, floor estimate, and pose before projecting labels into the 2D map.
+Recognition runs in the compute layer regardless of the active lens. It sends
+only images selected for CREStereo processing to Gemini Live, then pairs the
+returned boxes with that exact frame's CREStereo disparity, floor estimate, and
+pose. Recognized objects persist as oriented rectangles in the 2D semantic map.
 
 Copy `.env.example` to `.env.local`, then edit `.env.local` and add your Google
 AI Studio key. The local file is ignored by Git and must not be committed:
@@ -39,14 +40,14 @@ AI Studio key. The local file is ignored by Git and must not be committed:
 ```powershell
 Copy-Item .env.example .env.local
 # Edit .env.local so it contains: GEMINI_API_KEY=your-api-key
-.\begin.bat --lens recognition
+.\begin.bat
 ```
 
-The default model is `gemini-4-live`. Its model and image interval can be
-changed through the universal lens settings. Camera images leave the computer
-only while the Recognition lens is active; local depth and obstacle mapping
-continue if Gemini is unavailable. A process-level `GEMINI_API_KEY` still takes
-precedence when one is set.
+The default model, image interval, semantic object limit, and removal-cone
+sampling are configured in `src/compute/config.json`. Camera images are sent
+while the compute system is running and recognition is enabled; local depth and
+obstacle mapping continue if Gemini is unavailable. A process-level
+`GEMINI_API_KEY` still takes precedence when one is set.
 
 ## Development Environment
 

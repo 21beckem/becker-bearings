@@ -15,6 +15,8 @@ from .ground_plane import FloorEstimate, GroundPlaneEstimator
 from .obstacle_map import ObstacleMap, ObstacleMapSnapshot
 from .point_cloud import PointCloud
 from .pose_tracker import PoseTracker
+from .recognition import GeminiRecognitionService
+from .semantic_map import SemanticMapSnapshot, SemanticObjectMap
 from .trace import ComputeTrace
 
 
@@ -68,6 +70,7 @@ class CREStereoFrameOutput:
     result: object
     floor: FloorEstimate
     pose: object
+    map_epoch: int
 
 
 @dataclass(frozen=True)
@@ -87,6 +90,7 @@ class ComputeSnapshot:
     trace: ComputeTrace | None = None
     crestereo_input: CREStereoFrameInput | None = None
     crestereo_output: CREStereoFrameOutput | None = None
+    semantic_map: SemanticMapSnapshot | None = None
 
 
 class ComputeRuntime:
@@ -115,6 +119,15 @@ class ComputeRuntime:
         self._cre_ground = None
         self._cre_grid = None
         self._cre_worker_generation = None
+        recognition_settings = config.get("recognition", {})
+        recognition_key = None if recognition_settings.get("enabled", False) else ""
+        self.recognition = GeminiRecognitionService(
+            model=recognition_settings.get("model", "gemini-4-live"),
+            interval_s=recognition_settings.get("interval_s", 1.0),
+            api_key=recognition_key,
+        )
+        self.semantic_map = SemanticObjectMap(config)
+        self.recognition.start()
 
     def _publish_cre_input(self, frame_id, timestamp_s, gray, generation):
         image = np.array(gray, copy=True)
@@ -180,7 +193,8 @@ class ComputeRuntime:
                         result.max_disparity, cloud)
                     if recognition_frame_id is not None:
                         self._cre_recognition_output = CREStereoFrameOutput(
-                            recognition_frame_id, timestamp_s, result, floor, pose
+                            recognition_frame_id, timestamp_s, result, floor,
+                            pose, map_epoch,
                         )
         except Exception:
             _log.exception("CREStereo background mapping failed")
@@ -282,6 +296,7 @@ class ComputeRuntime:
                     self._cre_published = None
                     self._cre_recognition_input = None
                     self._cre_recognition_output = None
+                    self.semantic_map.set_epoch(self.tracker.map_epoch)
             if self.trace_enabled:
                 self.grid.integrate(result, floor, pose, timestamp_s, trace=trace)
             else:
@@ -290,6 +305,14 @@ class ComputeRuntime:
         with self._cre_lock:
             crestereo_input = self._cre_recognition_input
             crestereo_output = self._cre_recognition_output
+        self.recognition.submit(crestereo_input)
+        self.recognition.submit_depth(crestereo_output)
+        for observation in self.recognition.drain_completed():
+            if observation.output.map_epoch == self.tracker.map_epoch:
+                self.semantic_map.observe(
+                    observation.output, observation.detections
+                )
+        semantic_map = self.semantic_map.snapshot(self.recognition.latest())
         if self.trace_enabled:
             # Keep the developer cloud in the same immutable trace as the
             # pipeline layers. The normal runtime path does not pay for this
@@ -305,10 +328,12 @@ class ComputeRuntime:
             trace=trace if self.trace_enabled else None,
             crestereo_input=crestereo_input,
             crestereo_output=crestereo_output,
+            semantic_map=semantic_map,
         )
 
     def finish(self):
         """Print and optionally save compute statistics at shutdown."""
+        self.recognition.close()
         self.benchmark.display()
         output = self.config.get("benchmark", {}).get("output")
         if output is not None:

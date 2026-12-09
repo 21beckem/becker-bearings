@@ -10,7 +10,7 @@ from compute.module.image_tools import ImageTools
 from compute.module.trace import TraceDisplayMode
 from compute.module.map_view import (
     MAP_STATE_PALETTE, render_best_guess_navigator, render_finger_rays,
-    render_map, render_recognition,
+    render_map,
 )
 
 try:
@@ -517,7 +517,15 @@ class StatsPanel(QLabel):
             mean = stats[name]["mean_ms"]
             values.append(f"{name}: {mean:.1f} ms" if mean is not None else f"{name}: --")
         state = "tracking" if snapshot.obstacle_map.tracking_ok else "tracking lost"
-        self.setText("  |  ".join(values) + f"  |  {state}  |  frame {snapshot.obstacle_map.integrated_frames}")
+        semantic = getattr(snapshot, "semantic_map", None)
+        semantic_objects = len(getattr(semantic, "objects", ()))
+        recognition = getattr(semantic, "recognition_status", None)
+        recognition_state = getattr(recognition, "status", "disabled")
+        values.append(f"recognition: {recognition_state}")
+        values.append(f"objects: {semantic_objects}")
+        self.setText("  |  ".join(values) +
+                     f"  |  {state}  |  frame "
+                     f"{snapshot.obstacle_map.integrated_frames}")
 
 
 class ScreenShell(QMainWindow):
@@ -988,16 +996,22 @@ class ScreenShell(QMainWindow):
             self.lens_view.set_image(ImageTools.depth_image(snapshot.result))
         elif output.view_mode == "finger_rays" and output.view_payload is not None:
             self.lens_view.set_image(
-                render_finger_rays(snapshot.obstacle_map, output.view_payload))
-        elif output.view_mode == "recognition" and output.view_payload is not None:
-            self.lens_view.set_image(
-                render_recognition(snapshot.obstacle_map, output.view_payload))
+                render_finger_rays(
+                    snapshot.obstacle_map, output.view_payload,
+                    semantic_map=getattr(snapshot, "semantic_map", None),
+                ))
         elif (output.view_mode == "best_guess_navigator" and
               output.view_payload is not None):
             self.lens_view.set_image(
-                render_best_guess_navigator(snapshot.obstacle_map, output.view_payload))
+                render_best_guess_navigator(
+                    snapshot.obstacle_map, output.view_payload,
+                    semantic_map=getattr(snapshot, "semantic_map", None),
+                ))
         else:
-            self.lens_view.set_image(render_map(snapshot.obstacle_map))
+            self.lens_view.set_image(render_map(
+                snapshot.obstacle_map,
+                semantic_map=getattr(snapshot, "semantic_map", None),
+            ))
         self.footer.set_snapshot(snapshot)
         if historical:
             # Historical output is already computed. Send only tactile state;
