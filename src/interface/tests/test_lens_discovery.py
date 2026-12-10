@@ -44,6 +44,27 @@ class LensDiscoveryTests(unittest.TestCase):
         self.assertTrue(any("Main Menu" in request.text for request in first.speech))
         self.assertEqual(selected.tactile, TactileFrame.off())
 
+    def test_button_down_alone_selects_once(self):
+        class FakeAudio:
+            def close(self):
+                pass
+
+            def speak(self, *_args, **_kwargs):
+                pass
+
+        controller = LensController(tactile=ScreenTactileOutput(), audio=FakeAudio())
+        controller.discover_directory(ROOT / "lenses")
+        controller.start("main_menu")
+        controller.update(None, HandInputState())
+        controller.update(None, HandInputState())
+
+        selected = controller.update(None, HandInputState(button_down=True))
+        held = controller.update(None, HandInputState(button_down=True))
+        controller.close()
+
+        self.assertEqual(selected.tactile, TactileFrame.off())
+        self.assertNotEqual(held.tactile, TactileFrame.off())
+
     def test_main_menu_entry_precedes_instructions_and_option(self):
         class FakeAudio:
             def __init__(self):

@@ -123,12 +123,15 @@ class LensController:
         if self._active is None:
             return self.last_output
         if self._entry_barrier_active():
-            self._previous_button_pressed = input_state.button_pressed
+            self._previous_button_pressed = (
+                input_state.button_down or input_state.button_pressed
+            )
             output = self._silenced(self.last_output)
             self.tactile.send(output.tactile)
             return output
-        pressed = input_state.button_pressed and not self._previous_button_pressed
-        self._previous_button_pressed = input_state.button_pressed
+        button_down = input_state.button_down or input_state.button_pressed
+        pressed = button_down and not self._previous_button_pressed
+        self._previous_button_pressed = button_down
         normalized_input = replace(input_state, button_pressed=pressed)
         if (pressed or input_state.joystick):
             debug(
