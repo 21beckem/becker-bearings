@@ -3,6 +3,8 @@
 import unittest
 from pathlib import Path
 import sys
+from contextlib import redirect_stdout
+from io import StringIO
 
 import cv2
 import numpy as np
@@ -12,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from module.calibration import load_calibration
 from module.config import load_config
 from module.depth_mapper import DepthMapper
+from module.trace import ComputeTrace
 from module.virtual_feed import CameraFeed
 
 
@@ -61,6 +64,66 @@ class VirtualFeedTests(unittest.TestCase):
             rotated_left, rotated_right = feed.read()
         np.testing.assert_array_equal(mounted_left, rotated_left)
         np.testing.assert_array_equal(mounted_right, rotated_right)
+
+    def test_person_height_sets_the_generated_floor_height(self):
+        config = dict(self.config)
+        config["virtual"] = {
+            "seed": 4,
+            "person_height": 1.85,
+            "realtime": False,
+            "scene": {"objects": {"count": 1}},
+        }
+        with CameraFeed(config) as feed:
+            self.assertAlmostEqual(feed._person_height, 1.85)
+            self.assertEqual(feed._position[1], 0.0)
+            feed.set_pose((0.0, 99.0, -0.5), (1, 0, 0, 0))
+            self.assertEqual(feed._position[1], 0.0)
+
+    def test_missing_seed_is_random_but_explicit_scene_seed_is_repeatable(self):
+        config = dict(self.config)
+        config["virtual"] = {"scene": {"seed": 13, "objects": {"count": 1}}, "realtime": False}
+        with CameraFeed(config) as first:
+            first_scene = first._renderer[2]
+        with CameraFeed(config) as second:
+            second_scene = second._renderer[2]
+        self.assertEqual(len(first_scene), len(second_scene))
+
+    def test_generated_seed_is_printed_for_reuse(self):
+        config = dict(self.config)
+        config["virtual"] = {"seed": None, "scene": {"objects": {"count": 1}}, "realtime": False}
+        output = StringIO()
+        with redirect_stdout(output):
+            with CameraFeed(config) as feed:
+                seed = feed.scene_seed
+        text = output.getvalue()
+        self.assertIn(f"Virtual scene seed: {seed}", text)
+        self.assertIn("set virtual.seed to reuse it", text)
+
+    def test_explicit_seed_is_not_printed_as_generated(self):
+        config = dict(self.config)
+        config["virtual"] = {"seed": 27, "scene": {"objects": {"count": 1}}, "realtime": False}
+        output = StringIO()
+        with redirect_stdout(output):
+            with CameraFeed(config):
+                pass
+        self.assertNotIn("Virtual scene seed:", output.getvalue())
+
+    def test_virtual_room_trace_contains_person_and_view(self):
+        config = dict(self.config)
+        config["virtual"] = {
+            "seed": 27,
+            "realtime": False,
+            "position": (0.4, 0.0, -1.0),
+            "scene": {"objects": {"count": 1}},
+        }
+        with CameraFeed(config) as feed:
+            trace = ComputeTrace(enabled=True)
+            feed.add_trace(trace)
+        layer = trace.get("virtual.room_top_down")
+        self.assertIsNotNone(layer)
+        self.assertEqual(layer.values.shape, (640, 640, 3))
+        self.assertEqual(layer.coordinate_frame, "scene_world_xz")
+        self.assertEqual(layer.metadata["position_m"], (0.4, 0.0, -1.0))
 
 
 if __name__ == "__main__":

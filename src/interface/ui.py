@@ -632,6 +632,12 @@ class ScreenShell(QMainWindow):
         self.remote_server = None
         self.remote_timer = None
         self._remote_mouse_target = None
+        # Child widgets such as the debug tree handle arrow keys themselves
+        # after they are clicked.  Filter navigation keys at the application
+        # boundary so clicking the debug view cannot steal simulator input.
+        self._application = QApplication.instance()
+        if self._application is not None:
+            self._application.installEventFilter(self)
         self.setWindowTitle("Becker Bearings | tactile lens development UI")
         self.resize(1400, 1000)
 
@@ -943,8 +949,7 @@ class ScreenShell(QMainWindow):
     def keyPressEvent(self, event):
         key = event.key()
         if self._virtual and key in (Qt.Key_I, Qt.Key_K, Qt.Key_J, Qt.Key_L,
-                                     Qt.Key_U, Qt.Key_O, Qt.Key_R, Qt.Key_F,
-                                     Qt.Key_T, Qt.Key_G):
+                                     Qt.Key_U, Qt.Key_O, Qt.Key_T, Qt.Key_G):
             from scipy.spatial.transform import Rotation
             import numpy as np
 
@@ -961,8 +966,7 @@ class ScreenShell(QMainWindow):
                 self._virtual_quaternion = (w, x, y, z)
             else:
                 local = {Qt.Key_I: (0, 0, 1), Qt.Key_K: (0, 0, -1),
-                         Qt.Key_J: (-1, 0, 0), Qt.Key_L: (1, 0, 0),
-                         Qt.Key_R: (0, -1, 0), Qt.Key_F: (0, 1, 0)}[key]
+                         Qt.Key_J: (-1, 0, 0), Qt.Key_L: (1, 0, 0)}[key]
                 displacement = np.diag((1, -1, -1)) @ rotation.apply(local)
                 self._virtual_position = (np.asarray(self._virtual_position)
                                           + 0.1 * displacement).tolist()
@@ -998,6 +1002,22 @@ class ScreenShell(QMainWindow):
             debug("ui_key_press point_size=%s", size)
         else:
             super().keyPressEvent(event)
+
+    def eventFilter(self, watched, event):
+        """Keep simulator navigation keys working while child widgets have focus."""
+        if (watched is self or
+                (isinstance(watched, QWidget) and self.isAncestorOf(watched))):
+            if event.type() == QEvent.Type.KeyPress and event.key() in (
+                    Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S):
+                self.keyPressEvent(event)
+                event.accept()
+                return True
+            if event.type() == QEvent.Type.KeyRelease and event.key() in (
+                    Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S):
+                self.keyReleaseEvent(event)
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
 
     def _recording_selected(self, index):
         if self._changing_recording:
@@ -1307,6 +1327,8 @@ class ScreenShell(QMainWindow):
             self._render_snapshot(snapshot, output)
 
     def closeEvent(self, event):
+        if self._application is not None:
+            self._application.removeEventFilter(self)
         self.timer.stop()
         if self.remote_timer is not None:
             self.remote_timer.stop()

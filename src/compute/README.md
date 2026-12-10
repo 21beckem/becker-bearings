@@ -81,16 +81,25 @@ virtual camera uses the configured calibration file for both eyes' raw geometry 
 resolution. Its pose is the midpoint between lenses; its quaternion is `(w, x, y, z)`
 and rotates head coordinates into the world, as in `head_tracking.py`. Identity faces
 the room's `-Z` direction. Developer keys in virtual mode move 10 cm per press:
-`I/K` forward/back, `J/L` left/right, `R/F` up/down; `U/O` turn left/right and
-`T/G` pitch up/down by 5 degrees. The tactile joystick and button keys retain
+`I/K` forward/back, `J/L` left/right; `U/O` turn left/right and `T/G` pitch
+up/down by 5 degrees. Camera height is fixed by `virtual.person_height`. The tactile joystick and button keys retain
 their normal behavior. A caller can also use `worker.set_pose(position, quaternion)`
 or `feed.set_pose(position, quaternion)` directly. Optional `virtual.fps`,
 `virtual.position`, `virtual.quaternion`, and `virtual.scene` config values control
-timing, starting pose, and room generation, not camera calibration.
+timing, starting pose, and room generation, not camera calibration. `virtual.seed`
+selects a repeatable room; when it is `null`, a fresh random seed is chosen each
+time the feed opens and printed to the console as a reusable `virtual.seed` value.
+`virtual.person_height` is the camera midpoint's fixed height
+above the generated floor in metres; vertical pose changes are ignored. `virtual.fps`
+sets the frame rate and `virtual.realtime` controls pacing. The scene override can
+set any scene-generator options, such as object count and texture style.
 `virtual.camera_pitch_offset_deg` tilts the cameras down relative to the person's
 facing quaternion; positive values look down. The default config sets 45 degrees.
 Set `virtual.realtime` to `false` when calling the feed directly for deterministic,
 unpaced frame stepping.
+When virtual mode is active and tracing is enabled, the debug panel also receives
+`virtual.room_top_down`, a top-down room image with the current midpoint and camera
+view lines overlaid.
 
 To capture a stereo recording, run `python -m module.recorded_camera_feed -o <name>`
 from the `binocular/cloud-scan` directory. The existing default clip is at

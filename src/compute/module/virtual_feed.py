@@ -1,6 +1,7 @@
 """Calibrated, raw stereo images of a persistent scene-generator room."""
 
 from threading import Event, Lock
+from copy import deepcopy
 import time
 
 import cv2
@@ -78,10 +79,14 @@ class CameraFeed:
         if not np.isfinite(self._fps) or self._fps <= 0:
             raise ValueError("virtual.fps must be positive")
         self._pose_lock = Lock()
+        self._person_height = float(virtual.get("person_height", 1.7))
+        if not np.isfinite(self._person_height) or self._person_height <= 0:
+            raise ValueError("virtual.person_height must be a positive number of metres")
         self._position = np.asarray(virtual.get("position", (0.0, 0.0, -0.5)), np.float64)
         self._rotation = _rotation_from_wxyz(virtual.get("quaternion", (1, 0, 0, 0)))
         if self._position.shape != (3,) or not np.isfinite(self._position).all():
             raise ValueError("Virtual position must contain three finite metres")
+        self._position[1] = 0.0
         self._closed = Event()
         self._renderer = None
         self._frame_index = -1
@@ -112,7 +117,27 @@ class CameraFeed:
         import open3d as o3d
         from scene_generator import generate_scene
 
-        scene = generate_scene(self._config.get("virtual", {}).get("scene"))
+        virtual = self._config.get("virtual", {})
+        scene_config = deepcopy(virtual.get("scene") or {})
+        # Scene-generator coordinates put the floor at -room.sensor_height_m,
+        # while the virtual pose origin is the camera midpoint. Keep those
+        # origins coincident so person_height is the actual camera height.
+        scene_config.setdefault("room", {})["sensor_height_m"] = self._person_height
+        generated_seed = False
+        if "seed" in virtual and virtual["seed"] is None:
+            scene_config["seed"] = int(np.random.SeedSequence().generate_state(1)[0]) % 2_147_483_647
+            generated_seed = True
+        elif "seed" in virtual:
+            scene_config["seed"] = int(virtual["seed"]) % 2_147_483_647
+        elif scene_config.get("seed") is None:
+            scene_config["seed"] = int(np.random.SeedSequence().generate_state(1)[0]) % 2_147_483_647
+            generated_seed = True
+        if generated_seed:
+            print(f"Virtual scene seed: {scene_config['seed']} (set virtual.seed to reuse it)")
+        self._scene_seed = int(scene_config["seed"])
+        scene = generate_scene(scene_config)
+        self._scene_parts = tuple(scene.parts)
+        self._room_map_base, self._room_map_bounds, self._room_map_scale = self._build_room_map(scene.parts)
         caster = o3d.t.geometry.RaycastingScene()
         parts = {}
         for part in scene.parts:
@@ -128,6 +153,96 @@ class CameraFeed:
         self._next_at = time.monotonic()
         return self
 
+    @staticmethod
+    def _build_room_map(parts, size=640, margin=28):
+        vertices = np.concatenate(
+            [np.asarray(part.mesh.vertices, dtype=np.float64) for part in parts], axis=0
+        )
+        x_min, z_min = vertices[:, [0, 2]].min(axis=0)
+        x_max, z_max = vertices[:, [0, 2]].max(axis=0)
+        x_min -= 0.25
+        x_max += 0.25
+        z_min -= 0.25
+        z_max += 0.25
+        scale = min((size - 2 * margin) / max(x_max - x_min, 1e-9),
+                    (size - 2 * margin) / max(z_max - z_min, 1e-9))
+
+        def point(x, z):
+            return (int(round(margin + (x - x_min) * scale)),
+                    int(round(margin + (z - z_min) * scale)))
+
+        image = np.full((size, size, 3), (35, 35, 35), dtype=np.uint8)
+        for part in parts:
+            mesh_vertices = np.asarray(part.mesh.vertices, dtype=np.float64)
+            triangles = np.asarray(part.mesh.triangles, dtype=np.int32)
+            color = tuple(int(np.clip(round(value * 255), 0, 255))
+                          for value in reversed(part.color))
+            for triangle in triangles:
+                corners = np.asarray(
+                    [point(mesh_vertices[index, 0], mesh_vertices[index, 2])
+                     for index in triangle], dtype=np.int32
+                )
+                cv2.fillConvexPoly(image, corners, color)
+        cv2.rectangle(image, point(x_min + 0.25, z_min + 0.25),
+                      point(x_max - 0.25, z_max - 0.25), (220, 220, 220), 2)
+        return image, (x_min, x_max, z_min, z_max), scale
+
+    def add_trace(self, trace):
+        """Add the room and commanded virtual pose to a compute trace."""
+        if trace is None or not trace.enabled or self._renderer is None:
+            return
+        with self._pose_lock:
+            position = self._position.copy()
+            world_from_rect = (_SCENE_FROM_HEAD_WORLD @ self._rotation.copy()
+                               @ self._camera_from_person)
+        image = np.array(self._room_map_base, copy=True)
+        x_min, x_max, z_min, z_max = self._room_map_bounds
+        scale = self._room_map_scale
+
+        def point(x, z):
+            return (int(round(28 + (x - x_min) * scale)),
+                    int(round(28 + (z - z_min) * scale)))
+
+        center = point(position[0], position[2])
+        forward = world_from_rect[:, 2].copy()
+        horizontal = np.array([forward[0], forward[2]], dtype=np.float64)
+        length = np.linalg.norm(horizontal)
+        if length > 1e-9:
+            horizontal /= length
+        else:
+            horizontal[:] = (0.0, -1.0)
+        fov_deg = 46.0
+        try:
+            fov_deg = np.degrees(2.0 * np.arctan(
+                self._size[0] / (2.0 * float(self._calibration["K1"][0, 0]))
+            ))
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            pass
+        cv2.circle(image, center, 6, (255, 255, 255), -1)
+        line_length = max(1, int(round(0.7 * scale)))
+        for offset in (-fov_deg / 2.0, 0.0, fov_deg / 2.0):
+            angle = np.radians(offset)
+            direction = np.array([
+                np.cos(angle) * horizontal[0] - np.sin(angle) * horizontal[1],
+                np.sin(angle) * horizontal[0] + np.cos(angle) * horizontal[1],
+            ])
+            endpoint = (int(round(center[0] + line_length * direction[0])),
+                        int(round(center[1] + line_length * direction[1])))
+            cv2.line(image, center, endpoint, (255, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(image, "virtual room | white: person and view",
+                    (8, image.shape[0] - 10), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45, (240, 240, 240), 1, cv2.LINE_AA)
+        trace.record(
+            "virtual.room_top_down", image,
+            display_mode="image", stage="virtual",
+            display_label="Virtual room top-down", display_group="virtual",
+            coordinate_frame="scene_world_xz",
+            metadata={"position_m": tuple(float(value) for value in position),
+                      "forward_scene": tuple(float(value) for value in forward),
+                      "fov_deg": float(fov_deg),
+                      "scene_bounds_m": self._room_map_bounds},
+        )
+
     def set_pose(self, position, quaternion):
         p = np.asarray(position, dtype=np.float64)
         rotation = _rotation_from_wxyz(quaternion)
@@ -135,11 +250,19 @@ class CameraFeed:
             raise ValueError("Virtual position must contain three finite metres")
         with self._pose_lock:
             self._position = p.copy()
+            self._position[1] = 0.0
             self._rotation = rotation
 
     @property
     def last_source_frame(self):
         return self._frame_index
+
+    @property
+    def scene_seed(self):
+        """The seed used for the currently loaded scene."""
+        if not hasattr(self, "_scene_seed"):
+            raise RuntimeError("Open the virtual CameraFeed before reading scene_seed")
+        return self._scene_seed
 
     def _render_eye(self, origin, rotation, local_rays):
         o3d, caster, parts = self._renderer

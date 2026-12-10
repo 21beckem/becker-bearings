@@ -128,6 +128,10 @@ class LatestCameraFeed:
             raise RuntimeError("The active camera feed does not accept poses")
         self._feed.set_pose(position, quaternion)
 
+    def add_trace(self, trace):
+        if self._feed is not None and hasattr(self._feed, "add_trace"):
+            self._feed.add_trace(trace)
+
     def pause(self):
         with self._condition:
             self._paused = True

@@ -60,6 +60,7 @@ class ComputeWorker:
                     except FeedPaused:
                         continue
                     snapshot = self.runtime.process(left, right, timestamp_s)
+                    feed.add_trace(snapshot.trace)
                     metadata = None
                     if self.history is not None:
                         metadata = self.history.append(snapshot, feed.source_frame)
