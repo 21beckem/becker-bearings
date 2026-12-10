@@ -34,7 +34,9 @@ class LatestCameraFeed:
     def __enter__(self):
         self._feed = self._feed_class(self.config).__enter__()
         try:
-            self._feed._capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            capture = getattr(self._feed, "_capture", None)
+            if capture is not None:
+                capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             self._playback_start_s = time.monotonic()
             self._thread = Thread(target=self._capture_loop, daemon=True)
             self._thread.start()
@@ -120,6 +122,11 @@ class LatestCameraFeed:
     def source_frame(self):
         with self._condition:
             return self._returned_source_frame
+
+    def set_pose(self, position, quaternion):
+        if self._feed is None or not hasattr(self._feed, "set_pose"):
+            raise RuntimeError("The active camera feed does not accept poses")
+        self._feed.set_pose(position, quaternion)
 
     def pause(self):
         with self._condition:

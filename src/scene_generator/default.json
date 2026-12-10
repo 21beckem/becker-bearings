@@ -19,7 +19,7 @@
   },
   "texture": {
     "enabled": true,
-    "style": "random_blocks",
+    "style": "natural_speckle",
     "scale_m": null
   },
   "scan": {

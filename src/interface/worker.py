@@ -30,6 +30,13 @@ class ComputeWorker:
     def start(self):
         self._thread.start()
 
+    def set_pose(self, position, quaternion):
+        with self._control:
+            feed = self._active_feed
+        if feed is None:
+            raise RuntimeError("The camera feed is not running")
+        feed.set_pose(position, quaternion)
+
     def _run(self):
         try:
             with LatestCameraFeed(self.camera_feed_class, self.camera_config) as feed:

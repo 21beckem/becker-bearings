@@ -597,12 +597,17 @@ class ScreenShell(QMainWindow):
     def __init__(self, controller, worker, svg_path, hand_input,
                  depth_view="disparity", recording=False, remote_port=None,
                  recording_path=None, recording_options=(), recording_changed=None,
-                 remote_token=None, remote_generate_token=True):
+                  remote_token=None, remote_generate_token=True,
+                  virtual=False, virtual_pose=None):
         super().__init__()
         self.controller = controller
         self.worker = worker
         self.hand_input = hand_input
         self._recording = bool(recording)
+        self._virtual = bool(virtual)
+        virtual_pose = virtual_pose or {}
+        self._virtual_position = list(virtual_pose.get("position", (0.0, 0.0, -0.5)))
+        self._virtual_quaternion = tuple(virtual_pose.get("quaternion", (1.0, 0.0, 0.0, 0.0)))
         self._recording_path = None if recording_path is None else Path(recording_path).resolve()
         recording_paths = []
         seen_recordings = set()
@@ -937,6 +942,32 @@ class ScreenShell(QMainWindow):
 
     def keyPressEvent(self, event):
         key = event.key()
+        if self._virtual and key in (Qt.Key_I, Qt.Key_K, Qt.Key_J, Qt.Key_L,
+                                     Qt.Key_U, Qt.Key_O, Qt.Key_R, Qt.Key_F,
+                                     Qt.Key_T, Qt.Key_G):
+            from scipy.spatial.transform import Rotation
+            import numpy as np
+
+            w, x, y, z = self._virtual_quaternion
+            rotation = Rotation.from_quat((x, y, z, w))
+            if key in (Qt.Key_U, Qt.Key_O, Qt.Key_T, Qt.Key_G):
+                if key in (Qt.Key_U, Qt.Key_O):
+                    turn = 5.0 if key == Qt.Key_O else -5.0
+                    rotation = Rotation.from_euler("y", turn, degrees=True) * rotation
+                else:
+                    tilt = 5.0 if key == Qt.Key_T else -5.0
+                    rotation = rotation * Rotation.from_euler("x", tilt, degrees=True)
+                x, y, z, w = rotation.as_quat()
+                self._virtual_quaternion = (w, x, y, z)
+            else:
+                local = {Qt.Key_I: (0, 0, 1), Qt.Key_K: (0, 0, -1),
+                         Qt.Key_J: (-1, 0, 0), Qt.Key_L: (1, 0, 0),
+                         Qt.Key_R: (0, -1, 0), Qt.Key_F: (0, 1, 0)}[key]
+                displacement = np.diag((1, -1, -1)) @ rotation.apply(local)
+                self._virtual_position = (np.asarray(self._virtual_position)
+                                          + 0.1 * displacement).tolist()
+            self.worker.set_pose(self._virtual_position, self._virtual_quaternion)
+            return
         if (self._recording and self.worker.paused and key in (
                 Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S,
                 Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter)):
@@ -950,9 +981,9 @@ class ScreenShell(QMainWindow):
         elif key == Qt.Key_Down:
             joystick = 1.0
         elif key == Qt.Key_W:
-            joystick = 1.0
-        elif key == Qt.Key_S:
             joystick = -1.0
+        elif key == Qt.Key_S:
+            joystick = 1.0
         if joystick:
             debug("ui_key_press key=%s joystick=%s", key, joystick)
             self.hand_input.set_state(joystick=joystick)

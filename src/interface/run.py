@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from compute.module.camera_feed import CameraFeed as PhysicalCameraFeed
+from compute.module.virtual_feed import CameraFeed as VirtualCameraFeed
 from compute.module.config import load_config
 from compute.module.recorded_camera_feed import (
     CameraFeed, available_recordings, recording_by_name,
@@ -30,8 +31,12 @@ from .worker import ComputeWorker
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--camera", action="store_true", help="use the physical stereo camera")
-    parser.add_argument("--recording", default="", help="recording filename or path")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--camera", action="store_true", help="use the physical stereo camera")
+    source.add_argument("--recording", default="", help="recording filename or path")
+    source.add_argument("--virtual", action="store_true", help="use the generated virtual room")
+    parser.add_argument("--virtual-seed", type=int, default=None,
+                        help="room seed in virtual mode")
     parser.add_argument("--tactile-port", default="COM4", help="serial port for the tactile grip")
     parser.add_argument("--tactile-interval", type=float, default=0.01,
                         help="seconds between tactile hardware updates")
@@ -60,17 +65,23 @@ def main(argv=None):
         configure_debug_log(args.debug_log)
 
     config = load_config()
+    if args.virtual_seed is not None and not args.virtual:
+        parser.error("--virtual-seed requires --virtual")
+    if args.virtual_seed is not None:
+        config.setdefault("virtual", {}).setdefault("scene", {})["seed"] = args.virtual_seed
     if args.recording:
         config["camera"]["recording"] = recording_by_name(args.recording)
-    if not args.camera and recording_by_name(config["camera"]["recording"]).stem.endswith("-flp"):
+    if not args.camera and not args.virtual and recording_by_name(config["camera"]["recording"]).stem.endswith("-flp"):
         config["camera"]["rotate_180"] = True
     from PySide6.QtWidgets import QApplication as QtApplication
     application = QtApplication(sys.argv)
 
     runtime = ComputeRuntime(config)
-    feed_class = PhysicalCameraFeed if args.camera else CameraFeed
-    recording_mode = not args.camera
-    worker = ComputeWorker(runtime, feed_class, config["camera"],
+    feed_class = (VirtualCameraFeed if args.virtual else
+                  PhysicalCameraFeed if args.camera else CameraFeed)
+    recording_mode = not args.camera and not args.virtual
+    feed_config = config if args.virtual else config["camera"]
+    worker = ComputeWorker(runtime, feed_class, feed_config,
                            recording=recording_mode)
     screen_output = ScreenTactileOutput()
     if args.screen_only:
@@ -113,6 +124,8 @@ def main(argv=None):
     window = ScreenShell(
         controller, worker, svg_path, hand_input,
         depth_view=args.depth_view, recording=recording_mode,
+        virtual=args.virtual,
+        virtual_pose=config.get("virtual", {}),
         recording_path=(
             recording_by_name(config["camera"].get("recording"))
             if recording_mode else None

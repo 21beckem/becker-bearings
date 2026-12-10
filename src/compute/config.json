@@ -15,6 +15,9 @@
     "recording": "apartment-walk-through-hall",
     "right_eye_delay_frames": 0
   },
+  "virtual": {
+    "camera_pitch_offset_deg": 45.0
+  },
   "images": {
     "left": "img/raw_left.png",
     "right": "img/raw_right.png"

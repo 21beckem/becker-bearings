@@ -60,6 +60,7 @@ file from your own code. The default JSON stays in `cloud-scan/`, above `module/
 | `module/calibration.py` | `load_calibration(path)`, `Rectifier(calibration).rectify(left, right)` |
 | `module/camera_feed.py` | `CameraFeed(camera_config)`, `read()`, `split_frame(frame, rotate_180=False)` |
 | `module/recorded_camera_feed.py` | Same `CameraFeed` API, reading a saved recording |
+| `module/virtual_feed.py` | Raw calibrated stereo images from a generated mesh room; `set_pose(position, quaternion)`, `read()` |
 | `module/image_tools.py` | `ImageTools.load(path)`, `load_pair(left, right)`, `save(path, image)`, `depth_image(result)` |
 | `module/ui.py` | `DepthWindow(name)`, `update(result)`, `wait_until_closed()` |
 | `module/point_cloud.py` | `PointCloud.from_depth(result)`, `downsample(voxel_size)`, `export(path)` |
@@ -73,6 +74,23 @@ Python code lives in the `module/` package; import it with `from module.<name> i
 close the window even when processing fails. The depth mapper is constructed once and
 reused for every pair. Matching and confidence filtering preserve the original algorithm;
 the uncommon tuning switches, diagnostics, and alternate cloud renders have been removed.
+
+From the repository root, `begin.bat --virtual --screen-only` runs the same compute and
+lens pipeline on a generated room. `--virtual-seed N` selects a repeatable room. The
+virtual camera uses the configured calibration file for both eyes' raw geometry and
+resolution. Its pose is the midpoint between lenses; its quaternion is `(w, x, y, z)`
+and rotates head coordinates into the world, as in `head_tracking.py`. Identity faces
+the room's `-Z` direction. Developer keys in virtual mode move 10 cm per press:
+`I/K` forward/back, `J/L` left/right, `R/F` up/down; `U/O` turn left/right and
+`T/G` pitch up/down by 5 degrees. The tactile joystick and button keys retain
+their normal behavior. A caller can also use `worker.set_pose(position, quaternion)`
+or `feed.set_pose(position, quaternion)` directly. Optional `virtual.fps`,
+`virtual.position`, `virtual.quaternion`, and `virtual.scene` config values control
+timing, starting pose, and room generation, not camera calibration.
+`virtual.camera_pitch_offset_deg` tilts the cameras down relative to the person's
+facing quaternion; positive values look down. The default config sets 45 degrees.
+Set `virtual.realtime` to `false` when calling the feed directly for deterministic,
+unpaced frame stepping.
 
 To capture a stereo recording, run `python -m module.recorded_camera_feed -o <name>`
 from the `binocular/cloud-scan` directory. The existing default clip is at
