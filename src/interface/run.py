@@ -68,7 +68,9 @@ def main(argv=None):
     if args.virtual_seed is not None and not args.virtual:
         parser.error("--virtual-seed requires --virtual")
     if args.virtual_seed is not None:
-        config.setdefault("virtual", {})["seed"] = args.virtual_seed
+        config.setdefault("virtual", {}).setdefault("scene", {})[
+            "seed"
+        ] = args.virtual_seed
     if args.recording:
         config["camera"]["recording"] = recording_by_name(args.recording)
     if not args.camera and not args.virtual and recording_by_name(config["camera"]["recording"]).stem.endswith("-flp"):

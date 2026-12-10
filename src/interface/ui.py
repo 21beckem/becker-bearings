@@ -19,7 +19,7 @@ try:
         QBuffer, QEvent, QIODevice, QPoint, QPointF, QRectF, Qt, QTimer,
     )
     from PySide6.QtGui import (
-        QColor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPen,
+        QColor, QCursor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPen,
         QPixmap, QShortcut, QTransform, QWheelEvent,
     )
     from PySide6.QtSvg import QSvgRenderer
@@ -594,6 +594,11 @@ class StatsPanel(QLabel):
 
 
 class ScreenShell(QMainWindow):
+    _VIRTUAL_MOUSE_SENSITIVITY_DEG_PER_PIXEL = 0.15
+    _VIRTUAL_ROTATION_MAX_SPEED_DEG_PER_SECOND = 180.0
+    _VIRTUAL_WALK_SPEED_MPS = 2.0
+    _VIRTUAL_PITCH_BOUNDS_DEG = (-89.0, 89.0)
+
     def __init__(self, controller, worker, svg_path, hand_input,
                  depth_view="disparity", recording=False, remote_port=None,
                  recording_path=None, recording_options=(), recording_changed=None,
@@ -608,6 +613,68 @@ class ScreenShell(QMainWindow):
         virtual_pose = virtual_pose or {}
         self._virtual_position = list(virtual_pose.get("position", (0.0, 0.0, -0.5)))
         self._virtual_quaternion = tuple(virtual_pose.get("quaternion", (1.0, 0.0, 0.0, 0.0)))
+        virtual_input = virtual_pose.get("input", {})
+        if not isinstance(virtual_input, dict):
+            raise ValueError("virtual.input must be an object")
+        self._virtual_input_mode = str(
+            virtual_input.get("mode", "mouse")
+        ).strip().lower()
+        if self._virtual_input_mode not in ("mouse", "keys"):
+            raise ValueError(
+                "virtual.input.mode must be either 'mouse' or 'keys'"
+            )
+        self._virtual_lock_pitch = bool(virtual_input.get("lock_pitch", False))
+        raw_pitch_bounds = virtual_input.get(
+            "pitch_bounds", self._VIRTUAL_PITCH_BOUNDS_DEG
+        )
+        if (not isinstance(raw_pitch_bounds, (list, tuple)) or
+                len(raw_pitch_bounds) != 2):
+            raise ValueError(
+                "virtual.input.pitch_bounds must contain two values"
+            )
+        try:
+            self._virtual_mouse_sensitivity = float(virtual_input.get(
+                "mouse_sensitivity", self._VIRTUAL_MOUSE_SENSITIVITY_DEG_PER_PIXEL
+            ))
+            self._virtual_rotation_max_speed = float(virtual_input.get(
+                "rotation_max_speed", self._VIRTUAL_ROTATION_MAX_SPEED_DEG_PER_SECOND
+            ))
+            self._virtual_walk_speed = float(virtual_input.get(
+                "walk_speed", self._VIRTUAL_WALK_SPEED_MPS
+            ))
+            self._virtual_pitch_bounds = tuple(
+                float(value) for value in raw_pitch_bounds
+            )
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                "virtual.input.mouse_sensitivity, virtual.input.rotation_max_speed, "
+                "virtual.input.walk_speed, and virtual.input.pitch_bounds "
+                "must contain numbers"
+            ) from error
+        if (not np.isfinite(self._virtual_mouse_sensitivity) or
+                self._virtual_mouse_sensitivity <= 0):
+            raise ValueError("virtual.input.mouse_sensitivity must be positive")
+        if (not np.isfinite(self._virtual_rotation_max_speed) or
+                self._virtual_rotation_max_speed <= 0):
+            raise ValueError("virtual.input.rotation_max_speed must be positive")
+        if not np.isfinite(self._virtual_walk_speed) or self._virtual_walk_speed <= 0:
+            raise ValueError("virtual.input.walk_speed must be positive")
+        if (not np.isfinite(self._virtual_pitch_bounds).all() or
+                self._virtual_pitch_bounds[0] > self._virtual_pitch_bounds[1]):
+            raise ValueError(
+                "virtual.input.pitch_bounds must be finite and ordered low-to-high"
+            )
+        # Mouse look is deliberately opt-in for each run. The back-tick toggles
+        # the capture, so the developer can always get the pointer back to use
+        # the rest of the UI.
+        self._mouse_locked = False
+        self._mouse_anchor = None
+        self._warping_mouse = False
+        self._virtual_forward = False
+        self._virtual_backward = False
+        self._virtual_motion_clock = monotonic()
+        self._mouse_rotation_clock = None
+        self._virtual_pitch_deg = 0.0
         self._recording_path = None if recording_path is None else Path(recording_path).resolve()
         recording_paths = []
         seen_recordings = set()
@@ -890,6 +957,7 @@ class ScreenShell(QMainWindow):
             "Backspace": Qt.Key.Key_Backspace,
             "Tab": Qt.Key.Key_Tab,
             "Delete": Qt.Key.Key_Delete,
+            "Backquote": Qt.Key.Key_QuoteLeft,
         }
         if code in keys:
             return keys[code]
@@ -929,6 +997,139 @@ class ScreenShell(QMainWindow):
         )
         QApplication.sendEvent(target, qt_event)
 
+    def _toggle_mouse_lock(self, set_to=None):
+        if self._virtual_input_mode != "mouse":
+            return
+        if set_to is not None:
+            self._mouse_locked = set_to
+        else:
+            self._mouse_locked = not self._mouse_locked
+        self._virtual_forward = False
+        self._virtual_backward = False
+        if self._mouse_locked:
+            self._mouse_anchor = self.mapToGlobal(self.rect().center())
+            self._mouse_rotation_clock = None
+            self.setCursor(QCursor(Qt.CursorShape.BlankCursor))
+            self.grabMouse()
+            QCursor.setPos(self._mouse_anchor)
+            debug("virtual_mouse locked=True")
+        else:
+            self.releaseMouse()
+            self.unsetCursor()
+            self._mouse_anchor = None
+            self._mouse_rotation_clock = None
+            debug("virtual_mouse locked=False")
+
+    @staticmethod
+    def _virtual_mouse_direction(button):
+        # Qt follows the usual mouse convention: XButton2 is the forward
+        # thumb button and XButton1 is the rear thumb button.
+        if button == getattr(Qt.MouseButton, "XButton2", None):
+            return 1
+        if button == getattr(Qt.MouseButton, "XButton1", None):
+            return -1
+        return 0
+
+    def _bounded_virtual_pitch_delta(self, delta):
+        if self._virtual_lock_pitch:
+            return 0.0
+        lower, upper = self._virtual_pitch_bounds
+        target = np.clip(self._virtual_pitch_deg + delta, lower, upper)
+        return float(target - self._virtual_pitch_deg)
+
+    def _rotate_virtual_from_mouse(self, delta_x, delta_y):
+        now = monotonic()
+        if self._mouse_rotation_clock is None:
+            elapsed = 1.0 / 60.0
+        else:
+            elapsed = min(max(now - self._mouse_rotation_clock, 0.0), 0.1)
+        self._mouse_rotation_clock = now
+        if self._virtual_lock_pitch:
+            delta_y = 0
+        if not delta_x and not delta_y:
+            return
+        from scipy.spatial.transform import Rotation
+
+        w, x, y, z = self._virtual_quaternion
+        rotation = Rotation.from_quat((x, y, z, w))
+        turn = delta_x * self._virtual_mouse_sensitivity
+        tilt = self._bounded_virtual_pitch_delta(
+            -delta_y * self._virtual_mouse_sensitivity
+        )
+        maximum = self._virtual_rotation_max_speed * elapsed
+        requested = np.hypot(turn, tilt)
+        if requested > maximum:
+            scale = maximum / requested
+            turn *= scale
+            tilt *= scale
+        if turn:
+            rotation = Rotation.from_euler("y", turn, degrees=True) * rotation
+        if tilt:
+            rotation = rotation * Rotation.from_euler("x", tilt, degrees=True)
+        self._virtual_pitch_deg += tilt
+        x, y, z, w = rotation.as_quat()
+        self._virtual_quaternion = (w, x, y, z)
+        self.worker.set_pose(self._virtual_position, self._virtual_quaternion)
+
+    def _move_virtual(self, local_direction, distance):
+        from scipy.spatial.transform import Rotation
+
+        w, x, y, z = self._virtual_quaternion
+        rotation = Rotation.from_quat((x, y, z, w))
+        displacement = np.diag((1, -1, -1)) @ rotation.apply(local_direction)
+        self._virtual_position = (
+            np.asarray(self._virtual_position) + distance * displacement
+        ).tolist()
+        self.worker.set_pose(self._virtual_position, self._virtual_quaternion)
+
+    def _advance_virtual_mouse_motion(self):
+        now = monotonic()
+        elapsed = min(max(now - self._virtual_motion_clock, 0.0), 0.1)
+        self._virtual_motion_clock = now
+        if not self._mouse_locked or self._virtual_input_mode != "mouse":
+            return
+        direction = int(self._virtual_forward) - int(self._virtual_backward)
+        if direction:
+            self._move_virtual((0.0, 0.0, float(direction)),
+                               elapsed * self._virtual_walk_speed)
+
+    def _handle_virtual_mouse_event(self, event):
+        if not self._mouse_locked:
+            return False
+        event_type = event.type()
+        if event_type == QEvent.Type.MouseMove:
+            if self._mouse_anchor is None or self._warping_mouse:
+                return True
+            position = event.globalPosition().toPoint()
+            delta = position - self._mouse_anchor
+            self._warping_mouse = True
+            try:
+                QCursor.setPos(self._mouse_anchor)
+            finally:
+                self._warping_mouse = False
+            self._rotate_virtual_from_mouse(delta.x(), delta.y())
+            event.accept()
+            return True
+        if event_type == QEvent.Type.MouseButtonPress:
+            direction = self._virtual_mouse_direction(event.button())
+            if direction:
+                if direction > 0:
+                    self._virtual_forward = True
+                else:
+                    self._virtual_backward = True
+                event.accept()
+                return True
+        elif event_type == QEvent.Type.MouseButtonRelease:
+            direction = self._virtual_mouse_direction(event.button())
+            if direction:
+                if direction > 0:
+                    self._virtual_forward = False
+                else:
+                    self._virtual_backward = False
+                event.accept()
+                return True
+        return False
+
     def _handle_remote_command(self, command):
         if not isinstance(command, dict) or command.get("type") != "input":
             return
@@ -948,10 +1149,12 @@ class ScreenShell(QMainWindow):
 
     def keyPressEvent(self, event):
         key = event.key()
-        if self._virtual and key in (Qt.Key_I, Qt.Key_K, Qt.Key_J, Qt.Key_L,
-                                     Qt.Key_U, Qt.Key_O, Qt.Key_T, Qt.Key_G):
+        if (self._virtual and self._virtual_input_mode == "keys" and
+                key in (Qt.Key_I, Qt.Key_K, Qt.Key_J, Qt.Key_L,
+                        Qt.Key_U, Qt.Key_O, Qt.Key_T, Qt.Key_G)):
+            if self._virtual_lock_pitch and key in (Qt.Key_T, Qt.Key_G):
+                return
             from scipy.spatial.transform import Rotation
-            import numpy as np
 
             w, x, y, z = self._virtual_quaternion
             rotation = Rotation.from_quat((x, y, z, w))
@@ -960,16 +1163,20 @@ class ScreenShell(QMainWindow):
                     turn = 5.0 if key == Qt.Key_O else -5.0
                     rotation = Rotation.from_euler("y", turn, degrees=True) * rotation
                 else:
-                    tilt = 5.0 if key == Qt.Key_T else -5.0
+                    tilt = self._bounded_virtual_pitch_delta(
+                        5.0 if key == Qt.Key_T else -5.0
+                    )
+                    if not tilt:
+                        return
                     rotation = rotation * Rotation.from_euler("x", tilt, degrees=True)
+                    self._virtual_pitch_deg += tilt
                 x, y, z, w = rotation.as_quat()
                 self._virtual_quaternion = (w, x, y, z)
             else:
                 local = {Qt.Key_I: (0, 0, 1), Qt.Key_K: (0, 0, -1),
                          Qt.Key_J: (-1, 0, 0), Qt.Key_L: (1, 0, 0)}[key]
-                displacement = np.diag((1, -1, -1)) @ rotation.apply(local)
-                self._virtual_position = (np.asarray(self._virtual_position)
-                                          + 0.1 * displacement).tolist()
+                self._move_virtual(local, 0.1)
+                return
             self.worker.set_pose(self._virtual_position, self._virtual_quaternion)
             return
         if (self._recording and self.worker.paused and key in (
@@ -1007,6 +1214,15 @@ class ScreenShell(QMainWindow):
         """Keep simulator navigation keys working while child widgets have focus."""
         if (watched is self or
                 (isinstance(watched, QWidget) and self.isAncestorOf(watched))):
+            if (self._virtual and self._virtual_input_mode == "mouse" and
+                    event.type() == QEvent.Type.KeyPress and
+                    (event.key() == Qt.Key_QuoteLeft or event.key() == Qt.Key_Escape) and not event.isAutoRepeat()):
+                self._toggle_mouse_lock(None if event.key() == Qt.Key_QuoteLeft else False)
+                event.accept()
+                return True
+            if (self._virtual and self._virtual_input_mode == "mouse" and
+                    self._handle_virtual_mouse_event(event)):
+                return True
             if event.type() == QEvent.Type.KeyPress and event.key() in (
                     Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S):
                 self.keyPressEvent(event)
@@ -1294,6 +1510,7 @@ class ScreenShell(QMainWindow):
             if not self._recording:
                 self.timer.stop()
             return
+        self._advance_virtual_mouse_motion()
         self._advance_history_replay()
         index, snapshot = self.worker.latest_record()
         if snapshot is None:
@@ -1327,6 +1544,8 @@ class ScreenShell(QMainWindow):
             self._render_snapshot(snapshot, output)
 
     def closeEvent(self, event):
+        if self._mouse_locked:
+            self._toggle_mouse_lock()
         if self._application is not None:
             self._application.removeEventFilter(self)
         self.timer.stop()

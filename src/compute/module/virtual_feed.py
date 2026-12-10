@@ -124,16 +124,14 @@ class CameraFeed:
         # origins coincident so person_height is the actual camera height.
         scene_config.setdefault("room", {})["sensor_height_m"] = self._person_height
         generated_seed = False
-        if "seed" in virtual and virtual["seed"] is None:
-            scene_config["seed"] = int(np.random.SeedSequence().generate_state(1)[0]) % 2_147_483_647
-            generated_seed = True
-        elif "seed" in virtual:
-            scene_config["seed"] = int(virtual["seed"]) % 2_147_483_647
-        elif scene_config.get("seed") is None:
+        if scene_config.get("seed") is None:
             scene_config["seed"] = int(np.random.SeedSequence().generate_state(1)[0]) % 2_147_483_647
             generated_seed = True
         if generated_seed:
-            print(f"Virtual scene seed: {scene_config['seed']} (set virtual.seed to reuse it)")
+            print(
+                f"Virtual scene seed: {scene_config['seed']} "
+                "(set virtual.scene.seed to reuse it)"
+            )
         self._scene_seed = int(scene_config["seed"])
         scene = generate_scene(scene_config)
         self._scene_parts = tuple(scene.parts)

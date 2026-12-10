@@ -80,15 +80,25 @@ lens pipeline on a generated room. `--virtual-seed N` selects a repeatable room.
 virtual camera uses the configured calibration file for both eyes' raw geometry and
 resolution. Its pose is the midpoint between lenses; its quaternion is `(w, x, y, z)`
 and rotates head coordinates into the world, as in `head_tracking.py`. Identity faces
-the room's `-Z` direction. Developer keys in virtual mode move 10 cm per press:
+the room's `-Z` direction. Set `virtual.input.mode` to `"mouse"` (the default) to
+use first-person mouse look: press back-tick to lock or unlock the pointer, move the
+mouse horizontally to turn and vertically to tilt, and hold the forward (XButton2)
+or rear (XButton1) side button to move forward or backward. The pointer starts
+unlocked. `virtual.input.mouse_sensitivity` is measured in degrees per pixel and
+`virtual.input.rotation_max_speed` in degrees per second, while
+`virtual.input.walk_speed` is metres per second for held side-button movement.
+`virtual.input.pitch_bounds` is the inclusive low/high pitch range in degrees
+relative to the starting pose. Set `virtual.input.lock_pitch` to true to disable
+vertical look. Set the mode to
+`"keys"` to use the developer keys, which move 10 cm per press:
 `I/K` forward/back, `J/L` left/right; `U/O` turn left/right and `T/G` pitch
 up/down by 5 degrees. Camera height is fixed by `virtual.person_height`. The tactile joystick and button keys retain
 their normal behavior. A caller can also use `worker.set_pose(position, quaternion)`
 or `feed.set_pose(position, quaternion)` directly. Optional `virtual.fps`,
 `virtual.position`, `virtual.quaternion`, and `virtual.scene` config values control
-timing, starting pose, and room generation, not camera calibration. `virtual.seed`
+timing, starting pose, and room generation, not camera calibration. `virtual.scene.seed`
 selects a repeatable room; when it is `null`, a fresh random seed is chosen each
-time the feed opens and printed to the console as a reusable `virtual.seed` value.
+time the feed opens and printed to the console as a reusable `virtual.scene.seed` value.
 `virtual.person_height` is the camera midpoint's fixed height
 above the generated floor in metres; vertical pose changes are ignored. `virtual.fps`
 sets the frame rate and `virtual.realtime` controls pacing. The scene override can

@@ -90,18 +90,18 @@ class VirtualFeedTests(unittest.TestCase):
 
     def test_generated_seed_is_printed_for_reuse(self):
         config = dict(self.config)
-        config["virtual"] = {"seed": None, "scene": {"objects": {"count": 1}}, "realtime": False}
+        config["virtual"] = {"scene": {"seed": None, "objects": {"count": 1}}, "realtime": False}
         output = StringIO()
         with redirect_stdout(output):
             with CameraFeed(config) as feed:
                 seed = feed.scene_seed
         text = output.getvalue()
         self.assertIn(f"Virtual scene seed: {seed}", text)
-        self.assertIn("set virtual.seed to reuse it", text)
+        self.assertIn("set virtual.scene.seed to reuse it", text)
 
     def test_explicit_seed_is_not_printed_as_generated(self):
         config = dict(self.config)
-        config["virtual"] = {"seed": 27, "scene": {"objects": {"count": 1}}, "realtime": False}
+        config["virtual"] = {"scene": {"seed": 27, "objects": {"count": 1}}, "realtime": False}
         output = StringIO()
         with redirect_stdout(output):
             with CameraFeed(config):
@@ -111,10 +111,9 @@ class VirtualFeedTests(unittest.TestCase):
     def test_virtual_room_trace_contains_person_and_view(self):
         config = dict(self.config)
         config["virtual"] = {
-            "seed": 27,
             "realtime": False,
             "position": (0.4, 0.0, -1.0),
-            "scene": {"objects": {"count": 1}},
+            "scene": {"seed": 27, "objects": {"count": 1}},
         }
         with CameraFeed(config) as feed:
             trace = ComputeTrace(enabled=True)
