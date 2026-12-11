@@ -1,9 +1,8 @@
-# Becker Bearings
-*Navigation for the blind*
+<img width="2100" height="500" alt="Becker Bearings Banner" src="https://github.com/user-attachments/assets/81b711af-b9a3-41ff-b1dc-b470f182b158" />
 
 <br>
 
-## Preview
+## Preview / Demo
 
 ### Recording of the UI when navigating an apartment
 https://github.com/user-attachments/assets/27840e26-ea63-4e42-84a7-b43ef19d4b09
