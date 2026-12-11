@@ -366,6 +366,11 @@ class LensController:
         if self._active is not None:
             self._active.handle_view_click(snapshot, x_fraction, y_fraction)
 
+    def handle_view_key(self, snapshot, key):
+        """Forward a screen lens-view key to the active lens."""
+        if self._active is not None:
+            self._active.handle_view_key(snapshot, key)
+
 
 def discover_lenses(directory):
     """Yield Lens subclasses found in every ``*.py`` file in *directory*.

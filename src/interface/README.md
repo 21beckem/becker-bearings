@@ -78,7 +78,8 @@ The recording dropdown in the same bar restarts the complete session with a
 different bundled recording. It is not shown for the live camera.
 
 The initial active lens is `src/lenses/main_menu.py`. The keyboard simulator
-maps Up/Down or W/S to the single-axis joystick and Space/Enter to the button.
+maps Up/Down to the single-axis joystick and Space/Enter to the button. In the
+best-guess navigator lens, WASD moves the manual destination on the map.
 Left/Right and A/D are not controls. The SVG
 must contain exactly `point-00` through `point-19`, each with `cx` and `cy`
 attributes. Pressing the button in the main-menu lens announces the selected

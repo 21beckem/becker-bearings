@@ -37,6 +37,12 @@ class BestGuessNavigatorLens(Lens):
     _TURN_LEFT_POINTS = (4, 9, 14)
     _MODE_BEST_GUESS = "best_guess"
     _MODE_CLICK = "click"
+    _DESTINATION_KEY_DIRECTIONS = {
+        "w": (0, 1),
+        "a": (-1, 0),
+        "s": (0, -1),
+        "d": (1, 0),
+    }
 
     def __init__(self):
         self._selector = AdaptiveDestinationSelector()
@@ -131,7 +137,7 @@ class BestGuessNavigatorLens(Lens):
             header = f"{mode_label}: no destination"
             lines = (
                 navigation.reason.capitalize() + ".",
-                "Click the map to choose a destination." if self._destination_mode == self._MODE_CLICK
+                "Use WASD or click the map to choose a destination." if self._destination_mode == self._MODE_CLICK
                 else "The selector uses known free floor only.",
             )
         else:
@@ -210,6 +216,36 @@ class BestGuessNavigatorLens(Lens):
         self._clicked_destination = Destination(
             grid.origin_x_m + (col + 0.5) * grid.cell_m,
             grid.origin_z_m + (row + 0.5) * grid.cell_m,
+        )
+        self._destination_mode = self._MODE_CLICK
+
+    def handle_view_key(self, snapshot, key):
+        """Move the manual destination by one map cell with WASD."""
+        if snapshot is None or getattr(snapshot, "obstacle_map", None) is None:
+            return
+        direction = self._DESTINATION_KEY_DIRECTIONS.get(str(key).lower())
+        if direction is None:
+            return
+        grid = snapshot.obstacle_map
+        destination = self._clicked_destination or self._navigator.destination
+        if destination is None:
+            pose = getattr(grid, "pose", None) or getattr(snapshot, "pose", None)
+            if pose is None:
+                return
+            x_m, z_m = float(pose.x_m), float(pose.z_m)
+        else:
+            x_m, z_m = destination.x_m, destination.z_m
+        dx, dz = direction
+        step = float(grid.cell_m)
+        x_m += dx * step
+        z_m += dz * step
+        minimum_x = float(grid.origin_x_m) + step / 2.0
+        maximum_x = float(grid.origin_x_m) + (int(grid.side) - 0.5) * step
+        minimum_z = float(grid.origin_z_m) + step / 2.0
+        maximum_z = float(grid.origin_z_m) + (int(grid.side) - 0.5) * step
+        self._clicked_destination = Destination(
+            min(maximum_x, max(minimum_x, x_m)),
+            min(maximum_z, max(minimum_z, z_m)),
         )
         self._destination_mode = self._MODE_CLICK
 

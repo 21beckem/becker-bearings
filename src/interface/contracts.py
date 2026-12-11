@@ -155,5 +155,9 @@ class Lens:
         """Handle a click in the lens view, if that lens supports one."""
         return None
 
+    def handle_view_key(self, snapshot, key):
+        """Handle a keyboard direction in the lens view, if supported."""
+        return None
+
     def destroy(self):
         pass

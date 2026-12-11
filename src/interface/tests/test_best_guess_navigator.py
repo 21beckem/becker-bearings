@@ -189,6 +189,19 @@ class BestGuessNavigatorLensTests(unittest.TestCase):
         self.assertAlmostEqual(output.view_payload.destination.x_m, 1.05)
         self.assertAlmostEqual(output.view_payload.destination.z_m, 0.95)
 
+    def test_wasd_moves_manual_destination_by_map_cells(self):
+        lens = self._lens()
+        snapshot = self._snapshot()
+
+        lens.handle_view_click(snapshot, 0.5, 0.5)
+        start = lens._clicked_destination
+        lens.handle_view_key(snapshot, "d")
+        lens.handle_view_key(snapshot, "w")
+
+        self.assertEqual(lens._destination_mode, "click")
+        self.assertAlmostEqual(lens._clicked_destination.x_m, start.x_m + 0.1)
+        self.assertAlmostEqual(lens._clicked_destination.z_m, start.z_m + 0.1)
+
     def test_scaled_display_maps_clicks_farther_from_the_user(self):
         lens = self._lens()
         snapshot = self._snapshot()

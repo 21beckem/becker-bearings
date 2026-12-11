@@ -1147,8 +1147,26 @@ class ScreenShell(QMainWindow):
         except (TypeError, ValueError, OverflowError):
             debug("remote_input_invalid event=%r", event)
 
+    def _is_best_guess_navigator_active(self):
+        return (self._current_output is not None and
+                self._current_output.view_mode == "best_guess_navigator")
+
+    def _handle_best_guess_navigation_key(self, key):
+        if key is None or not self._is_best_guess_navigator_active():
+            return False
+        if self._recording and not self._follow_head:
+            return True
+        if self._current_snapshot is not None:
+            self.controller.handle_view_key(self._current_snapshot, key)
+        return True
+
     def keyPressEvent(self, event):
         key = event.key()
+        best_guess_key = {
+            Qt.Key_W: "w", Qt.Key_A: "a", Qt.Key_S: "s", Qt.Key_D: "d",
+        }.get(key)
+        if self._handle_best_guess_navigation_key(best_guess_key):
+            return
         if (self._virtual and self._virtual_input_mode == "keys" and
                 key in (Qt.Key_I, Qt.Key_K, Qt.Key_J, Qt.Key_L,
                         Qt.Key_U, Qt.Key_O, Qt.Key_T, Qt.Key_G)):
@@ -1180,20 +1198,16 @@ class ScreenShell(QMainWindow):
             self.worker.set_pose(self._virtual_position, self._virtual_quaternion)
             return
         if (self._recording and self.worker.paused and key in (
-                Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S,
+                Qt.Key_Up, Qt.Key_Down,
                 Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter)):
             return
         joystick = 0.0
-        # The physical joystick and W/S simulator mapping remain unchanged.
+        # The physical joystick and arrow-key simulator mapping remain unchanged.
         # Arrow keys use screen-navigation semantics, where Up moves toward
         # the previous option and Down moves toward the next option.
         if key == Qt.Key_Up:
             joystick = -1.0
         elif key == Qt.Key_Down:
-            joystick = 1.0
-        elif key == Qt.Key_W:
-            joystick = -1.0
-        elif key == Qt.Key_S:
             joystick = 1.0
         if joystick:
             debug("ui_key_press key=%s joystick=%s", key, joystick)
@@ -1223,13 +1237,25 @@ class ScreenShell(QMainWindow):
             if (self._virtual and self._virtual_input_mode == "mouse" and
                     self._handle_virtual_mouse_event(event)):
                 return True
+            if event.type() == QEvent.Type.KeyPress:
+                best_guess_key = {
+                    Qt.Key_W: "w", Qt.Key_A: "a", Qt.Key_S: "s", Qt.Key_D: "d",
+                }.get(event.key())
+                if self._handle_best_guess_navigation_key(best_guess_key):
+                    event.accept()
+                    return True
             if event.type() == QEvent.Type.KeyPress and event.key() in (
-                    Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S):
+                    Qt.Key_Up, Qt.Key_Down):
                 self.keyPressEvent(event)
                 event.accept()
                 return True
+            if (event.type() == QEvent.Type.KeyRelease and
+                    event.key() in (Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D) and
+                    self._is_best_guess_navigator_active()):
+                event.accept()
+                return True
             if event.type() == QEvent.Type.KeyRelease and event.key() in (
-                    Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S):
+                    Qt.Key_Up, Qt.Key_Down):
                 self.keyReleaseEvent(event)
                 event.accept()
                 return True
@@ -1495,7 +1521,7 @@ class ScreenShell(QMainWindow):
 
     def keyReleaseEvent(self, event):
         key = event.key()
-        if key in (Qt.Key_Up, Qt.Key_Down, Qt.Key_W, Qt.Key_S):
+        if key in (Qt.Key_Up, Qt.Key_Down):
             debug("ui_key_release key=%s", key)
             self.hand_input.set_state(joystick=0.0)
         elif key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
