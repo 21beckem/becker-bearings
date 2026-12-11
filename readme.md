@@ -3,6 +3,18 @@
 
 <br>
 
+## Preview
+
+### Recording of the UI when navigating an apartment
+https://github.com/user-attachments/assets/27840e26-ea63-4e42-84a7-b43ef19d4b09
+
+### Recording clip of me using it in a maze
+https://github.com/user-attachments/assets/2ae2aad7-2e95-4caa-97c9-faba13684e87
+
+
+
+
+
 ## Instructions for Build and Use
 
 Steps to build and/or run the software:
@@ -11,7 +23,7 @@ Steps to build and/or run the software:
 
 Instructions for using the software:
 
-Run `begin.bat <arguments>`
+1. Run `begin.bat <arguments>`
 
 Depending on what you're wanting to run, add these arguments:
 
