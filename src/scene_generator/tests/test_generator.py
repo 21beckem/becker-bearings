@@ -50,6 +50,13 @@ class GeneratorTests(unittest.TestCase):
         self.assertGreater(np.ptp(uv[:, 0]), 0.05)
         self.assertGreater(np.ptp(uv[:, 1]), 0.05)
 
+    def test_texture_triangles_do_not_interpolate_across_tile_seams(self):
+        for style in ("random_blocks", "natural_speckle"):
+            scene = generate_scene({"seed": 1, "texture": {"style": style}})
+            for part in scene.parts:
+                uv = np.asarray(part.mesh.triangle_uvs).reshape(-1, 3, 2)
+                self.assertTrue(np.all(np.ptp(uv, axis=1) <= 1.0000001), (style, part.kind))
+
     def test_room_has_front_and_back_walls(self):
         scene = generate_scene(TEST_CONFIG)
         part_kinds = {part.kind for part in scene.parts}

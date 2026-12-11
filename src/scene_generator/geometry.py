@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import copy
 import math
 
 import numpy as np
@@ -19,6 +20,10 @@ class GeometryPart:
     kind: str
     color: tuple[float, float, float]
     large_plane: bool = False
+    # Texture seam subdivision changes only the render mesh. Keep the
+    # original mesh for scan sampling and visibility so texture resolution
+    # cannot change the synthetic sensor's statistics.
+    sampling_mesh: object | None = None
 
 
 OBJECT_COLORS = {
@@ -325,6 +330,7 @@ def build_geometry(config: GeneratorConfig, rng: np.random.Generator):
             # repeats across floors and walls.
             scale_m = 0.22 if style == "random_blocks" else 2.5
         for part in parts:
+            part.sampling_mesh = copy.deepcopy(part.mesh)
             apply_disparity_texture(
                 part.mesh,
                 texture=create_disparity_texture(

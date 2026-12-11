@@ -40,7 +40,8 @@ scanner-local frame on each scan.
 Generated scene meshes carry a deterministic, high-contrast random texture. Its irregular cells
 and fine noise provide local image features for stereo/disparity matching without the repeated
 ambiguities of a regular checkerboard. The texture is tiled at roughly 22 cm, and legacy Open3D
-viewers receive a vertex-colour fallback. To texture another Open3D mesh, use
+viewers receive a vertex-colour fallback. Texture-crossing triangles are subdivided automatically,
+so texture seams are mesh edges rather than stretched UV interpolation. To texture another Open3D mesh, use
 `apply_disparity_texture(mesh, texture_scale_m=0.22)`.
 
 The default `random_blocks` profile remains available for comparison. For a more natural-looking

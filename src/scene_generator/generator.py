@@ -12,8 +12,9 @@ from .models import ScanResult, SensorInfo, SyntheticScene
 
 
 def _mesh_arrays(part: GeometryPart):
-    vertices = np.asarray(part.mesh.vertices, dtype=np.float64)
-    triangles = np.asarray(part.mesh.triangles, dtype=np.int32)
+    mesh = part.sampling_mesh if part.sampling_mesh is not None else part.mesh
+    vertices = np.asarray(mesh.vertices, dtype=np.float64)
+    triangles = np.asarray(mesh.triangles, dtype=np.int32)
     tri = vertices[triangles]
     cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     double_area = np.linalg.norm(cross, axis=1)
@@ -74,9 +75,10 @@ def _combined_mesh(parts: list[GeometryPart]):
         # Open3D trying to merge the per-part UV/material tables as well.
         # Those tables are intentionally retained on the original meshes for
         # image rendering.
+        mesh = part.sampling_mesh if part.sampling_mesh is not None else part.mesh
         piece = o3d.geometry.TriangleMesh()
-        piece.vertices = o3d.utility.Vector3dVector(np.asarray(part.mesh.vertices))
-        piece.triangles = o3d.utility.Vector3iVector(np.asarray(part.mesh.triangles))
+        piece.vertices = o3d.utility.Vector3dVector(np.asarray(mesh.vertices))
+        piece.triangles = o3d.utility.Vector3iVector(np.asarray(mesh.triangles))
         combined += piece
     return combined
 
